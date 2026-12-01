@@ -9,6 +9,11 @@ KUNA — agent na komputer przy maszynie
    - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc),
    - panelówka i CNC: zaznacz „Start i Stop z programu maszyny” i wpisz nazwę programu
      (panelówka: Form AT4, CNC: InfoCAM Pro 5.1).
+   - panelówka i CNC: „Wymuszaj kolejność” + folder programu maszyny (np. C:\Kuna\DoCiecia):
+     rysownik wysyła pliki do folderu kolejki, a w folderze programu agent trzyma TYLKO
+     bieżące zlecenie (następne pojawi się po STOP). W Form AT4 / InfoCAM ustaw otwieranie
+     plików z folderu programu. Pliki wrzucone prosto do folderu programu agent przenosi
+     do kolejki; stare pliki odkłada do folderu kolejki\_KUNA_odlozone.
 3. Start i Stop z programu maszyny:
    - po instalacji pojawi się okienko „połączenie z programem maszyny”,
    - kliknij raz PLAY, a potem STOP w programie maszyny (jak przy zwykłej pracy) i „Zapisz”,

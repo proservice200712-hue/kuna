@@ -151,6 +151,19 @@ function DueOf([string]$dat) {
   return $due
 }
 
+$PARK = '_KUNA_odlozone'
+# wymuszona kolejność: program maszyny (Form AT4, InfoCAM) otwiera pliki z osobnego folderu, w którym agent trzyma TYLKO bieżące zlecenie
+$GATE = if ($cfg.gate -and $cfg.gate.on -and $cfg.gate.out -and $WATCH) { ([string]$cfg.gate.out).TrimEnd('\') } else { '' }
+if ($GATE -and ((($GATE + '\').StartsWith($WATCH.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) -or (($WATCH.TrimEnd('\') + '\').StartsWith($GATE + '\', [StringComparison]::OrdinalIgnoreCase)))) {
+  Log "folder programu nie może być w folderze kolejki (ani odwrotnie) — wymuszanie kolejności wyłączone"; $GATE = ''
+}
+$GATE_SINCE = [DateTime]::MinValue
+if ($GATE -and $cfg.gate.since) { try { $GATE_SINCE = [DateTime]::Parse([string]$cfg.gate.since, $INV) } catch {} }
+$GATE_FILE = Join-Path $DATA ("gate-{0}{1}.txt" -f $STATION, $(if ($TEST) { '-test' } else { '' }))
+function RelOf([string]$full) {
+  $root = (Get-Item -LiteralPath $WATCH).FullName.TrimEnd('\')
+  if ($full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $full.Substring($root.Length + 1) } else { [IO.Path]::GetFileName($full) }
+}
 $script:seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $script:pending = @{}            # ścieżka → kiedy pierwszy raz zauważona
 $firstRun = -not (Test-Path -LiteralPath $SEEN_FILE)
@@ -160,7 +173,8 @@ function MarkSeen($f) { $k = FileKey $f; if ($script:seen.Add($k)) { Add-Content
 function ListTxt {
   if (-not $WATCH -or -not (Test-Path -LiteralPath $WATCH)) { return , @() }
   # UWAGA: filtr *.txt w Windows łapie też .txt_dat — sprawdzamy rozszerzenie ręcznie
-  return , @(Get-ChildItem -LiteralPath $WATCH -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $EXTS -contains $_.Extension.ToLower() })
+  # pomijamy folder _KUNA_odlozone (stare pliki zabrane z folderu programu maszyny)
+  return , @(Get-ChildItem -LiteralPath $WATCH -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $EXTS -contains $_.Extension.ToLower() -and $_.FullName -notlike "*\$PARK\*" })
 }
 if ($firstRun) {
   New-Item -ItemType File -Force -Path $SEEN_FILE | Out-Null
@@ -196,7 +210,7 @@ function ScanFolder {
   }
   foreach ($key in $groups.Keys) {
     $g = $groups[$key]
-    $filesNew = @($g | ForEach-Object { [ordered]@{ name = $_.f.Name; folder = $_.f.Directory.Name; txt = $_.txt; dat = $_.dat; mtime = $_.f.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV) } })
+    $filesNew = @($g | ForEach-Object { [ordered]@{ name = $_.f.Name; folder = $_.f.Directory.Name; path = (RelOf $_.f.FullName); txt = $_.txt; dat = $_.dat; mtime = $_.f.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV) } })
     $p0 = $g[0].p
     # to samo zlecenie wciąż czeka w kolejce → dopisz pliki
     $same = $null
@@ -228,6 +242,84 @@ function ScanFolder {
   }
 }
 
+# ------------------------------------------------------------ wymuszona kolejność w programie maszyny
+# Rysownik wysyła pliki do folderu kolejki ($WATCH). Agent kopiuje do folderu programu ($GATE) tylko pliki
+# zlecenia, które trwa albo jest pierwsze w kolejce. Po STOP kopie znikają i pojawia się następne zlecenie.
+# Obce pliki zleceń w folderze programu: nowe -> do kolejki (staną się zleceniem), stare -> $WATCH\_KUNA_odlozone.
+function IsJobFile([string]$name) { $e = [IO.Path]::GetExtension($name).ToLower(); ($EXTS -contains $e) -or ($e -eq '.txt_dat') }
+function GateWant($t) {
+  $want = @{}
+  if (-not $t) { return $want }
+  $all = $null
+  foreach ($f in @($t.files)) {
+    if (-not $f -or -not $f.name) { continue }
+    $rel = [string]$f.path
+    if (-not $rel) {   # starsze zlecenia (bez ścieżki): szukamy po nazwie w folderze kolejki
+      if ($null -eq $all) { $all = ListTxt }
+      $hit = $all | Where-Object { $_.Name -eq [string]$f.name -and (-not $f.folder -or $_.Directory.Name -eq [string]$f.folder) } | Select-Object -First 1
+      if ($hit) { $rel = RelOf $hit.FullName }
+    }
+    if ($rel -and (Test-Path -LiteralPath (Join-Path $WATCH $rel))) {
+      $want[(Join-Path $GATE $rel)] = @{ src = (Join-Path $WATCH $rel) }
+      if (Test-Path -LiteralPath (Join-Path $WATCH ($rel + '_dat'))) { $want[(Join-Path $GATE ($rel + '_dat'))] = @{ src = (Join-Path $WATCH ($rel + '_dat')) } }
+    } elseif ($f.txt) {   # zlecenie wrzucone ręcznie na stronie: pliki odtwarzamy z bazy
+      $sub = if ($f.folder) { Join-Path $GATE ([string]$f.folder) } else { $GATE }
+      $want[(Join-Path $sub ([string]$f.name))] = @{ txt = [string]$f.txt }
+      if ($f.dat) { $want[(Join-Path $sub ([string]$f.name + '_dat'))] = @{ txt = [string]$f.dat } }
+    }
+  }
+  return $want
+}
+$script:gateJob = '#'; $script:gateErr = @{}
+function GateErr([string]$k, [string]$m) { if (-not $script:gateErr.ContainsKey($k)) { $script:gateErr[$k] = 1; Log "folder programu: $m" } }
+function GateSafe { if ($GATE) { try { GateSync } catch { GateErr 'sync' ("{0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) } } }
+function GateSync {
+  if (-not (Test-Path -LiteralPath $GATE)) { New-Item -ItemType Directory -Force -Path $GATE | Out-Null }
+  $t = RunJob; if (-not $t) { $t = @(QueueJobs) | Select-Object -First 1 }
+  $want = GateWant $t
+  $placed = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  if (Test-Path -LiteralPath $GATE_FILE) { foreach ($l in [IO.File]::ReadAllLines($GATE_FILE)) { if ($l) { [void]$placed.Add($l) } } }
+  $changed = $false
+  # 1) nasze kopie, które już nie są potrzebne (zlecenie zrobione / przestawione)
+  foreach ($p in @($placed)) {
+    if ($want.ContainsKey($p)) { continue }
+    try {
+      if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Force }
+      [void]$placed.Remove($p); $changed = $true
+      $d = Split-Path -Parent $p
+      if ($d.TrimEnd('\') -ne $GATE -and (Test-Path -LiteralPath $d) -and -not (Get-ChildItem -LiteralPath $d -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $d -Force }
+    } catch { GateErr "del|$p" "nie mogę usunąć $p (otwarty w programie?)" }
+  }
+  # 2) obce pliki zleceń w folderze programu — operator nie może mieć wyboru
+  foreach ($x in @(Get-ChildItem -LiteralPath $GATE -Recurse -File -ErrorAction SilentlyContinue)) {
+    if ($want.ContainsKey($x.FullName) -or $placed.Contains($x.FullName) -or -not (IsJobFile $x.Name)) { continue }
+    if (((Get-Date) - $x.LastWriteTime).TotalSeconds -lt 5) { continue }   # jeszcze się zapisuje
+    $rel = $x.FullName.Substring($GATE.Length + 1)
+    $isNew = $x.LastWriteTime -gt $GATE_SINCE
+    $dest = Join-Path $(if ($isNew) { $WATCH } else { Join-Path $WATCH $PARK }) $rel
+    if (Test-Path -LiteralPath $dest) { $dest = Join-Path (Split-Path -Parent $dest) ('{0}_{1}{2}' -f [IO.Path]::GetFileNameWithoutExtension($dest), (Get-Date).ToString('HHmmss'), [IO.Path]::GetExtension($dest)) }
+    try {
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+      Move-Item -LiteralPath $x.FullName -Destination $dest
+      Log ("folder programu: {0} -> {1}" -f $rel, $(if ($isNew) { 'do kolejki' } else { $PARK }))
+      if ($isNew) { $tray.ShowBalloonTip(5000, 'KUNA', "Plik $($x.Name) trafił prosto do programu maszyny — przeniesiony do kolejki.", 'Info') }
+    } catch { GateErr "mv|$($x.FullName)" "nie mogę przenieść $($x.FullName)" }
+  }
+  # 3) pliki bieżącego zlecenia
+  foreach ($p in @($want.Keys)) {
+    if (Test-Path -LiteralPath $p) { if ($placed.Add($p)) { $changed = $true }; continue }
+    try {
+      New-Item -ItemType Directory -Force -Path (Split-Path -Parent $p) | Out-Null
+      $w = $want[$p]
+      if ($w.src) { Copy-Item -LiteralPath $w.src -Destination $p } else { [IO.File]::WriteAllText($p, [string]$w.txt, $ENC1250) }
+      [void]$placed.Add($p); $changed = $true
+    } catch { GateErr "cp|$p" "nie mogę skopiować $p ($($_.Exception.Message))" }
+  }
+  if ($changed) { [IO.File]::WriteAllLines($GATE_FILE, [string[]]@($placed)) }
+  $tid = if ($t) { [string]$t.id } else { '' }
+  if ($tid -ne $script:gateJob) { $script:gateJob = $tid; Log ("folder programu: " + $(if ($t) { "$($t.title) ($($want.Count) plik(ów))" } else { 'pusto — brak zleceń' })) }
+}
+
 # ------------------------------------------------------------ stan
 $script:stDoc = $null; $script:users = @(); $script:jobs = @(); $script:online = $false
 $script:operator = [string]$cfg.operator
@@ -253,7 +345,7 @@ function QueueJobs { @($script:jobs | Where-Object { $_.status -eq 'new' } | Sor
 function Heartbeat([switch]$Off) {
   try {
     SetDoc "${PFX}stations" $STATION ([ordered]@{ seenAt = $(if ($Off) { '' } else { NowIso }); host = $env:COMPUTERNAME; agentVer = $VER; watch = $WATCH; operator = $script:operator
-        hook = (Hooked); prog = $(if (HookWanted) { [string]$cfg.hook.prog } else { '' }); hookProc = $(if (Hooked) { [string]$cfg.hook.play.proc } else { '' }) }) -Merge
+        hook = (Hooked); prog = $(if (HookWanted) { [string]$cfg.hook.prog } else { '' }); hookProc = $(if (Hooked) { [string]$cfg.hook.play.proc } else { '' }); gate = [bool]$GATE; gateOut = $GATE }) -Merge
     $script:online = $true
   } catch { $script:online = $false; Log "heartbeat: $($_.Exception.Message)" }
 }
@@ -613,6 +705,7 @@ function DoPlay([switch]$Auto) {
     $script:jobs = @(ActiveJobs); $q = @(QueueJobs)
     if (-not (RunJob) -and $q.Count) {
       StartJob $q[0]
+      $script:jobs = @(ActiveJobs); GateSafe
       if ($Auto -and $ops.Count -and -not $script:operator) { $form.Show(); $tray.ShowBalloonTip(6000, 'KUNA — kto pracuje?', "Ruszyło: $($q[0].title). Wybierz w okienku KUNA, kto pracuje.", 'Info') }
     }
     $script:jobs = @(ActiveJobs)
@@ -622,7 +715,7 @@ function DoPlay([switch]$Auto) {
 function DoStop([switch]$Auto) {
   if ($script:busy) { return }
   $script:busy = $true
-  try { $script:jobs = @(ActiveJobs); $r = RunJob; if ($r) { StopJob $r }; $script:jobs = @(ActiveJobs) }
+  try { $script:jobs = @(ActiveJobs); $r = RunJob; if ($r) { StopJob $r }; $script:jobs = @(ActiveJobs); GateSafe }
   catch { NetErr $_.Exception.Message -Auto:$Auto }
   $script:busy = $false; try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) }
 }
@@ -769,6 +862,7 @@ function Poll {
       if (-not (RunJob)) { ShowBoss $fresh[0] } else { $tray.ShowBalloonTip(5000, 'KUNA — nowe zlecenie', [string]$fresh[0].title, 'Info') }
     }
   } catch { $script:online = $false; Log "odczyt: $($_.Exception.Message)" }
+  if (-not $isCad -and $script:online) { GateSafe }
   if (-not $isCad) { try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) } }
 }
 $script:tick = 0

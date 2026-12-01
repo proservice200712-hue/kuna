@@ -1310,6 +1310,7 @@ function opHtml() {
         : run ? `<button class="bigbtn stop" onclick="opStop('${esc(run.id)}')" ${mineRun || isBoss() ? '' : 'disabled'}>■ STOP</button>`
         : `<button class="bigbtn play" onclick="opPlay('${esc(st.id)}')" ${next ? '' : 'disabled'}>▶ PLAY</button>`}
         ${hooked(st) && isBoss() ? `<div class="tiny muted" style="margin-top:6px;max-width:220px">Na maszynie start/stop idzie z programu ${esc(st.prog || 'maszyny')}; tu możesz wymusić ręcznie.</div>` : ''}</div></div>
+    ${st.gate && isOnline(st) ? `<div class="tiny muted" style="margin-top:8px">🔒 W programie maszyny jest tylko to zlecenie${run ? '' : ', które jest następne'} — folder <b>${esc(st.gateOut || '')}</b>. Kolejne pojawi się po STOP.</div>` : ''}
     ${defcon() ? '<div class="defcon-bar" style="margin-top:14px">⚠ DEFCON — kierownik zdjął blokadę: sam ustalasz kolejność (przeciągnij zlecenie wyżej lub niżej). Następny PLAY uruchamia pierwsze z listy.</div>' : ''}
     <div class="row2" style="margin-top:16px;align-items:start">
       <div><div class="qhead"><span>${defcon() ? 'Kolejka — DEFCON: ustalasz sam' : 'Kolejka (kolejność ustala kierownik)'}</span><span>${queue.length}</span></div><div class="qlist" data-q="${esc(st.id)}">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1 })).join('') : '<div class="qempty">pusto</div>'}</div></div>
@@ -1416,7 +1417,8 @@ function machHtml() {
       return `<div class="mbox"><h3><span class="dot ${on ? 'on' : ''}"></span>${esc(st.name)}<span class="grow"></span><span class="chip">${esc(KINDS[st.kind] || st.kind)}</span></h3>
         <div class="kv">
           <div><span>Komputer</span><b>${on ? 'włączony' : 'wyłączony'}</b><div class="tiny muted">${esc(st.host || '')} ${st.seenAt ? '· ' + ago(st.seenAt) : ''}</div></div>
-          <div><span>Folder zleceń</span><b class="tiny">${esc(st.watch || '—')}</b></div>
+          <div><span>${st.gate ? 'Folder kolejki' : 'Folder zleceń'}</span><b class="tiny">${esc(st.watch || '—')}</b></div>
+          ${st.gate ? `<div style="grid-column:1/-1"><span>Kolejność wymuszona</span><b class="tiny">program widzi tylko bieżące zlecenie · folder programu: ${esc(st.gateOut || '')}</b></div>` : ''}
           <div><span>Serwis</span><b>${sv.phone ? `<a href="tel:${esc(sv.phone.replace(/\s/g, ''))}">📞 ${esc(sv.phone)}</a>` : '—'}</b><div class="tiny muted">${esc(sv.company || '')}</div></div>
           <div><span>Ostatni serwis</span><b>${esc(fmtDate(sv.last) || '—')}</b></div>
           <div><span>Następny przegląd</span><b class="${s === 'late' ? 'due-soon' : ''}" style="${s === 'warn' ? 'color:var(--accent2)' : ''}">${esc(fmtDate(sv.next) || '—')}${s === 'late' ? ' ⚠ po terminie' : s === 'warn' ? ' · wkrótce' : ''}</b></div>
@@ -1430,6 +1432,7 @@ function machHtml() {
       <li>Pobierz <b>Agent na komputer maszyny</b> (przycisk wyżej) i rozpakuj np. do <code>C:\\Kuna</code>.</li>
       <li>Uruchom <b>Instaluj.cmd</b> — wybierz maszynę z listy i folder, do którego trafiają pliki z CAD${TEST ? ' (zaznacz „piaskownica”)' : ''}.</li>
       <li>Przy panelówce i CNC zaznacz <b>„Start i Stop z programu maszyny”</b> (Form AT4 / InfoCAM) — po instalacji agent poprosi, żeby raz kliknąć PLAY, a potem STOP w tym programie, i od tej pory sam je rozpoznaje (bez przycisku Play w okienku KUNA).</li>
+      <li><b>Wymuszona kolejność:</b> rysownik wysyła pliki do <b>folderu kolejki</b>, a program maszyny otwiera pliki z osobnego <b>folderu programu</b> (np. <code>C:\\Kuna\\DoCiecia</code>) — agent trzyma w nim tylko bieżące zlecenie, więc operator nie ma wyboru. Po STOP pojawia się następne.</li>
       <li>Na komputerze kierownika wybierz <b>Kierownik</b> — wtedy widać, czy jest włączony, a w rogu ekranu pokazują się dymki o starcie i końcu prac.</li>
       <li>Agent startuje sam przy każdym włączeniu komputera: melduje „komputer włączony” i pilnuje folderu.</li></ol></div></div>`;
 }
