@@ -3,13 +3,23 @@ KUNA — agent na komputer przy maszynie
 
 1. Rozpakuj cały folder np. do C:\Kuna (nie zostawiaj w Pobranych).
 2. Uruchom Instaluj.cmd:
-   - wybierz maszynę (Panelówka, CNC, Lakiernia, Rysownik CAD),
+   - wybierz stanowisko: Panelówka, CNC, Lakiernia, Rysownik CAD albo Kierownik,
    - wskaż folder, do którego rysownik wysyła pliki na tę maszynę
-     (Rysownik CAD i Lakiernia: zostaw puste — agent tylko zgłasza „komputer włączony”),
-   - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc).
-3. Gotowe. Agent startuje sam po włączeniu komputera.
-   - małe okienko w prawym dolnym rogu: kto pracuje, następne zlecenie, ▶ PLAY / ■ STOP,
+     (Rysownik CAD, Lakiernia, Kierownik: zostaw puste),
+   - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc),
+   - panelówka i CNC: zaznacz „Start i Stop z programu maszyny” i wpisz nazwę programu
+     (panelówka: Form AT4, CNC: InfoCAM Pro 5.1).
+3. Start i Stop z programu maszyny:
+   - po instalacji pojawi się okienko „połączenie z programem maszyny”,
+   - kliknij raz PLAY, a potem STOP w programie maszyny (jak przy zwykłej pracy) i „Zapisz”,
+   - od tej pory KUNA sama widzi start i koniec pracy; w okienku KUNA nie ma już przycisku Play,
+   - zmiana miejsca przycisków (nowa wersja programu): ikona „K” → „Naucz przyciski PLAY / STOP…”.
+4. Gotowe. Agent startuje sam po włączeniu komputera.
+   - małe okienko w prawym dolnym rogu: kto pracuje, następne zlecenie, czas pracy,
+   - DEFCON (kierownik zdjął blokadę): w okienku lista kolejki i strzałki ▲▼ — operator sam ustala kolejność,
+   - Kierownik: tylko ikona „K” — komputer zgłoszony jako włączony, dymki o starcie i końcu prac,
+     dwuklik w „K” otwiera panel KUNA,
    - ikona „K” przy zegarze: pokaż okienko, otwórz Kuna w przeglądarce, zakończ.
-4. Odinstalowanie: Instaluj.cmd → Odinstaluj.
+5. Odinstalowanie: Instaluj.cmd → Odinstaluj.
 
 Dziennik agenta: %APPDATA%\Kuna\agent.log

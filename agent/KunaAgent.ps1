@@ -3,7 +3,10 @@
 #  - co 30 s melduje w bazie „komputer włączony”
 #  - pilnuje folderu: nowy plik rozkroju (.txt + .txt_dat) = nowe zlecenie w kolejce
 #  - nowe zlecenie na tę maszynę → okno z szefem „Do roboty!”
-#  - małe okienko ▶ Play / ■ Stop (kolejność zleceń ustala kierownik)
+#  - Start/Stop: przyciski PLAY/STOP oryginalnego programu maszyny (Form AT4, InfoCAM…)
+#    — agent raz „uczy się”, gdzie są, i potem sam je rozpoznaje; bez tego małe okienko ▶ Play / ■ Stop
+#  - DEFCON (kierownik zdjął blokadę): operator sam ustala kolejność w okienku
+#  - stanowisko „Kierownik”: tylko „komputer włączony” + dymki o starcie i końcu prac
 #  Konfiguracja: config.json obok skryptu (robi ją Instaluj.cmd)
 # =====================================================================
 param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
@@ -11,7 +14,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.0'
+$VER = '1.1'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -92,10 +95,11 @@ function SetDoc([string]$coll, [string]$id, $obj, [switch]$Merge) {
 function GetDoc([string]$coll, [string]$id) {
   try { DocFrom (Fs 'GET' "$coll/$id" $null) } catch { if ($_.Exception.Response -and [int]$_.Exception.Response.StatusCode -eq 404) { $null } else { throw } }
 }
-function ActiveJobs {
-  $q = @{ structuredQuery = @{ from = @(@{ collectionId = "${PFX}jobs" }); where = @{ compositeFilter = @{ op = 'AND'; filters = @(
-          @{ fieldFilter = @{ field = @{ fieldPath = 'station' }; op = 'EQUAL'; value = @{ stringValue = $STATION } } },
-          @{ fieldFilter = @{ field = @{ fieldPath = 'active' }; op = 'EQUAL'; value = @{ booleanValue = $true } } }) } } } }
+function ActiveJobs([switch]$All) {
+  $fActive = @{ fieldFilter = @{ field = @{ fieldPath = 'active' }; op = 'EQUAL'; value = @{ booleanValue = $true } } }
+  $where = if ($All) { $fActive } else { @{ compositeFilter = @{ op = 'AND'; filters = @(
+          @{ fieldFilter = @{ field = @{ fieldPath = 'station' }; op = 'EQUAL'; value = @{ stringValue = $STATION } } }, $fActive) } } }
+  $q = @{ structuredQuery = @{ from = @(@{ collectionId = "${PFX}jobs" }); where = $where } }
   $r = Fs 'POST' ':runQuery' $q
   $out = New-Object System.Collections.ArrayList
   foreach ($x in @($r)) { if ($x.document) { [void]$out.Add((DocFrom $x.document)) } }
@@ -103,6 +107,12 @@ function ActiveJobs {
 }
 function LoadUsers {
   $r = Fs 'GET' 'index_users?pageSize=300' $null
+  $out = New-Object System.Collections.ArrayList
+  foreach ($d in @($r.documents)) { if ($d) { [void]$out.Add((DocFrom $d)) } }
+  return $out.ToArray()
+}
+function LoadStations {
+  $r = Fs 'GET' "${PFX}stations?pageSize=100" $null
   $out = New-Object System.Collections.ArrayList
   foreach ($d in @($r.documents)) { if ($d) { [void]$out.Add((DocFrom $d)) } }
   return $out.ToArray()
@@ -222,6 +232,16 @@ function ScanFolder {
 $script:stDoc = $null; $script:users = @(); $script:jobs = @(); $script:online = $false
 $script:operator = [string]$cfg.operator
 $script:popup = $null; $script:busy = $false
+$script:defcon = $false; $script:stList = @(); $script:prev = $null; $script:selJob = ''
+$script:lastHook = [DateTime]::MinValue; $script:learn = $null; $script:pnames = @{}
+
+# --- config.json: zapis zmian (operator, nauczone przyciski programu)
+function SetCfg([string]$name, $val) { $cfg | Add-Member -NotePropertyName $name -NotePropertyValue $val -Force }
+function SaveCfg { try { [IO.File]::WriteAllText($Config, ($cfg | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false))) } catch { Log "config: $($_.Exception.Message)" } }
+# Start/Stop z programu maszyny: włączone w instalatorze i nauczony przycisk PLAY
+function HookWanted { [bool]($cfg.hook -and $cfg.hook.on) }
+function Hooked { [bool]((HookWanted) -and $cfg.hook.play) }
+function ProgName { if ($cfg.hook -and $cfg.hook.prog) { [string]$cfg.hook.prog } else { 'programie maszyny' } }
 
 function OperatorsFor([string]$kind) {
   @($script:users | Where-Object { $_.kuna -and $_.kuna.on -and $_.kuna.role -eq $kind } | Sort-Object { if ($_.name) { $_.name } else { $_.login } })
@@ -232,7 +252,8 @@ function QueueJobs { @($script:jobs | Where-Object { $_.status -eq 'new' } | Sor
 
 function Heartbeat([switch]$Off) {
   try {
-    SetDoc "${PFX}stations" $STATION ([ordered]@{ seenAt = $(if ($Off) { '' } else { NowIso }); host = $env:COMPUTERNAME; agentVer = $VER; watch = $WATCH; operator = $script:operator }) -Merge
+    SetDoc "${PFX}stations" $STATION ([ordered]@{ seenAt = $(if ($Off) { '' } else { NowIso }); host = $env:COMPUTERNAME; agentVer = $VER; watch = $WATCH; operator = $script:operator
+        hook = (Hooked); prog = $(if (HookWanted) { [string]$cfg.hook.prog } else { '' }); hookProc = $(if (Hooked) { [string]$cfg.hook.play.proc } else { '' }) }) -Merge
     $script:online = $true
   } catch { $script:online = $false; Log "heartbeat: $($_.Exception.Message)" }
 }
@@ -241,12 +262,12 @@ function EnsureStation {
     $script:stDoc = GetDoc "${PFX}stations" $STATION
     if (-not $script:stDoc) {
       $kind = if ($cfg.kind) { [string]$cfg.kind } elseif ($STATION -match '^(cad|panel|cnc|lak)') { $Matches[1] } else { 'panel' }
-      SetDoc "${PFX}stations" $STATION ([ordered]@{ name = $STATION; kind = $kind; order = [long]9; service = @{} })
+      SetDoc "${PFX}stations" $STATION ([ordered]@{ name = $(if ($cfg.name) { [string]$cfg.name } else { $STATION }); kind = $kind; order = [long]$(if ($kind -eq 'boss') { 0 } else { 9 }); service = @{} })
       $script:stDoc = GetDoc "${PFX}stations" $STATION
     }
   } catch { Log "stanowisko: $($_.Exception.Message)" }
 }
-function Kind { if ($script:stDoc -and $script:stDoc.kind) { [string]$script:stDoc.kind } else { 'panel' } }
+function Kind { if ($script:stDoc -and $script:stDoc.kind) { [string]$script:stDoc.kind } elseif ($cfg.kind) { [string]$cfg.kind } else { 'panel' } }
 function StName { if ($script:stDoc -and $script:stDoc.name) { [string]$script:stDoc.name } else { $STATION } }
 
 function StartJob($j) {
@@ -268,8 +289,118 @@ function StopJob($j) {
   }
   Log "STOP $($j.title)"
 }
-function SaveOperator {
-  try { $cfg | Add-Member -NotePropertyName operator -NotePropertyValue $script:operator -Force; [IO.File]::WriteAllText($Config, ($cfg | ConvertTo-Json), (New-Object Text.UTF8Encoding($false))) } catch {}
+function SaveOperator { SetCfg 'operator' $script:operator; SaveCfg }
+function OrderOf($j) { $o = @($j.order)[0]; if ($o -is [string] -or $null -eq $o) { 0.0 } else { [double]$o } }
+
+# ------------------------------------------------------------ przyciski programu maszyny (globalny podgląd myszy i klawiszy F)
+# Hak działa w osobnym wątku C# (nie blokuje go sieć ani okienka) i tylko zapisuje kliknięcia do kolejki;
+# agent co 150 ms sprawdza, czy kliknięto nauczony PLAY / STOP. Kliknięcia nie są nigdzie wysyłane ani zapisywane.
+$HOOK_CS = @'
+using System;
+using System.Text;
+using System.Threading;
+using System.Diagnostics;
+using System.Collections.Concurrent;
+using System.Runtime.InteropServices;
+public class KunaHook {
+  public class Ev { public int Kind, X, Y, Pid, Vk, RL, RT, RR, RB, CL, CT, CR, CB; public bool IsRoot; public string Cls, RCls, Title; }
+  static ConcurrentQueue<Ev> Q = new ConcurrentQueue<Ev>();
+  delegate IntPtr HookProc(int n, IntPtr w, IntPtr l);
+  static HookProc mp = new HookProc(MouseCb), kp = new HookProc(KeyCb);
+  static IntPtr mh = IntPtr.Zero, kh = IntPtr.Zero;
+  static Thread th;
+  static int own = Process.GetCurrentProcess().Id;
+  [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+  [StructLayout(LayoutKind.Sequential)] struct MSLL { public POINT pt; public uint data, flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct KBLL { public uint vk, scan, flags, time; public IntPtr extra; }
+  [StructLayout(LayoutKind.Sequential)] struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam, lParam; public uint time; public POINT pt; }
+  [DllImport("user32.dll")] static extern IntPtr SetWindowsHookEx(int id, HookProc fn, IntPtr mod, uint tid);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int n, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll")] static extern IntPtr GetModuleHandle(string n);
+  [DllImport("user32.dll")] static extern int GetMessage(out MSG m, IntPtr h, uint a, uint b);
+  [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+  [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint f);
+  [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out int pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  public static bool Running { get { return mh != IntPtr.Zero; } }
+  public static void Start() {
+    if (th != null) return;
+    th = new Thread(delegate () {
+      IntPtr mod = GetModuleHandle(null);
+      mh = SetWindowsHookEx(14, mp, mod, 0);   // WH_MOUSE_LL
+      kh = SetWindowsHookEx(13, kp, mod, 0);   // WH_KEYBOARD_LL
+      MSG m; while (GetMessage(out m, IntPtr.Zero, 0, 0) > 0) { }
+    });
+    th.IsBackground = true; th.Start();
+  }
+  public static Ev Next() { Ev e; return Q.TryDequeue(out e) ? e : null; }
+  public static void Clear() { Ev e; while (Q.TryDequeue(out e)) { } }
+  static IntPtr MouseCb(int n, IntPtr w, IntPtr l) {
+    if (n >= 0 && (int)w == 0x0201) {   // WM_LBUTTONDOWN
+      try { MSLL m = (MSLL)Marshal.PtrToStructure(l, typeof(MSLL)); Ev e = Describe(WindowFromPoint(m.pt)); if (e != null) { e.Kind = 1; e.X = m.pt.x; e.Y = m.pt.y; if (Q.Count < 200) Q.Enqueue(e); } } catch { }
+    }
+    return CallNextHookEx(mh, n, w, l);
+  }
+  static IntPtr KeyCb(int n, IntPtr w, IntPtr l) {
+    if (n >= 0 && ((int)w == 0x0100 || (int)w == 0x0104)) {   // WM_KEYDOWN / WM_SYSKEYDOWN — tylko klawisze F1–F24
+      try { KBLL k = (KBLL)Marshal.PtrToStructure(l, typeof(KBLL)); if (k.vk >= 0x70 && k.vk <= 0x87) { Ev e = Describe(GetForegroundWindow()); if (e != null) { e.Kind = 2; e.Vk = (int)k.vk; if (Q.Count < 200) Q.Enqueue(e); } } } catch { }
+    }
+    return CallNextHookEx(kh, n, w, l);
+  }
+  static Ev Describe(IntPtr h) {
+    if (h == IntPtr.Zero) return null;
+    IntPtr root = GetAncestor(h, 2); if (root == IntPtr.Zero) root = h;
+    int pid; GetWindowThreadProcessId(root, out pid);
+    if (pid == own) return null;
+    Ev e = new Ev(); e.Pid = pid; e.IsRoot = (root == h);
+    RECT r; GetWindowRect(root, out r); e.RL = r.L; e.RT = r.T; e.RR = r.R; e.RB = r.B;
+    RECT c; GetWindowRect(h, out c); e.CL = c.L; e.CT = c.T; e.CR = c.R; e.CB = c.B;
+    StringBuilder sb = new StringBuilder(256); GetClassName(h, sb, 256); e.Cls = sb.ToString();
+    sb = new StringBuilder(256); GetClassName(root, sb, 256); e.RCls = sb.ToString();
+    sb = new StringBuilder(256); GetWindowText(root, sb, 256); e.Title = sb.ToString();
+    return e;
+  }
+}
+'@
+function EnsureHook {
+  if (-not ('KunaHook' -as [type])) { Add-Type -TypeDefinition $HOOK_CS -Language CSharp }
+  [KunaHook]::Start()
+}
+$SKIP_PROCS = @('explorer', 'shellexperiencehost', 'startmenuexperiencehost', 'searchui', 'searchapp', 'searchhost', 'taskmgr', 'textinputhost', 'lockapp')
+function ProcName([int]$id) {
+  if (-not $script:pnames.ContainsKey($id)) { $n = ''; try { $n = [Diagnostics.Process]::GetProcessById($id).ProcessName } catch {}; $script:pnames[$id] = $n }
+  [string]$script:pnames[$id]
+}
+# z kliknięcia → opis przycisku: proces + strefa względem okna programu (przycisk Windows albo kwadrat 36 px wokół kliknięcia)
+function BtnFromEv($e) {
+  $proc = ProcName $e.Pid
+  if ($e.Kind -eq 2) { return [pscustomobject]@{ proc = $proc; key = [int]$e.Vk; rcls = [string]$e.RCls; title = [string]$e.Title } }
+  $rx = $e.X - $e.RL; $ry = $e.Y - $e.RT; $cw = $e.CR - $e.CL; $ch = $e.CB - $e.CT
+  $z = if (-not $e.IsRoot -and $cw -ge 8 -and $ch -ge 8 -and $cw -le 400 -and $ch -le 200) { @(($e.CL - $e.RL), ($e.CT - $e.RT), ($e.CR - $e.RL), ($e.CB - $e.RT)) } else { @(($rx - 18), ($ry - 18), ($rx + 18), ($ry + 18)) }
+  [pscustomobject]@{ proc = $proc; key = 0; w = ($e.RR - $e.RL); h = ($e.RB - $e.RT); zone = $z; x = $rx; y = $ry; cls = [string]$e.Cls; rcls = [string]$e.RCls; title = [string]$e.Title }
+}
+# czy kliknięcie trafiło w nauczony przycisk (okno innej wielkości: sprawdzamy też odległość od prawej/dolnej krawędzi)
+function BtnMatch($e, $b) {
+  if (-not $b -or -not $b.proc) { return $false }
+  if ((ProcName $e.Pid) -ne [string]$b.proc) { return $false }
+  if ($b.rcls -and [string]$e.RCls -ne [string]$b.rcls) { return $false }   # to samo okno programu (nie np. okienko dialogowe)
+  if ([int]$b.key) { return ($e.Kind -eq 2 -and $e.Vk -eq [int]$b.key) }
+  if ($e.Kind -ne 1) { return $false }
+  $W = $e.RR - $e.RL; $H = $e.RB - $e.RT; $rx = $e.X - $e.RL; $ry = $e.Y - $e.RT
+  $xs = @($rx); if ($W -ne [int]$b.w) { $xs += ($rx - $W + [int]$b.w) }
+  $ys = @($ry); if ($H -ne [int]$b.h) { $ys += ($ry - $H + [int]$b.h) }
+  $z = @($b.zone | ForEach-Object { [int]$_ }); $t = 4
+  foreach ($x in $xs) { foreach ($y in $ys) { if ($x -ge $z[0] - $t -and $x -le $z[2] + $t -and $y -ge $z[1] - $t -and $y -le $z[3] + $t) { return $true } } }
+  return $false
+}
+function BtnText($b) {
+  if (-not $b) { return '—' }
+  if ([int]$b.key) { return ('{0} · klawisz F{1}' -f $b.proc, ([int]$b.key - 0x6F)) }
+  return ('{0} · miejsce {1},{2}' -f $b.proc, $b.x, $b.y)
 }
 
 # ------------------------------------------------------------ wygląd
@@ -281,7 +412,9 @@ if (Test-Path -LiteralPath $bossPath) { $bossImg = [Drawing.Image]::FromFile($bo
 
 [System.Windows.Forms.Application]::EnableVisualStyles()
 EnsureStation
-$isCad =((Kind) -eq 'cad') -or ($cfg.mode -eq 'heartbeat')
+$isBossPc = (Kind) -eq 'boss'
+# bez okienka (tylko ikona przy zegarze): rysownik CAD, komputer kierownika, tryb „heartbeat”
+$isCad = ((Kind) -eq 'cad') -or ($cfg.mode -eq 'heartbeat') -or $isBossPc
 
 # --- małe okienko
 $form = New-Object Windows.Forms.Form
@@ -309,7 +442,19 @@ $btn = New-Object Windows.Forms.Button; $btn.Location = New-Object Drawing.Point
 $btn.FlatStyle = 'Flat'; $btn.FlatAppearance.BorderSize = 0; $btn.ForeColor = [Drawing.Color]::White; $btn.Font = New-Object Drawing.Font($FONT, 17, [Drawing.FontStyle]::Bold)
 $lblTimer = New-Object Windows.Forms.Label; $lblTimer.Location = New-Object Drawing.Point(268, 140); $lblTimer.Size = New-Object Drawing.Size(116, 36)
 $lblTimer.Font = New-Object Drawing.Font('Consolas', 16, [Drawing.FontStyle]::Bold); $lblTimer.ForeColor = [Drawing.Color]::FromArgb(49, 130, 206); $lblTimer.TextAlign = 'MiddleCenter'
-$form.Controls.AddRange(@($top, $lblOp, $cmbOp, $lblJob, $lblInfo, $btn, $lblTimer))
+# zamiast naszego Play: podpowiedź, że start i stop są w programie maszyny
+$lblHook = New-Object Windows.Forms.Label; $lblHook.Location = $btn.Location; $lblHook.Size = $btn.Size; $lblHook.TextAlign = 'MiddleCenter'
+$lblHook.Font = New-Object Drawing.Font($FONT, 10, [Drawing.FontStyle]::Bold); $lblHook.BorderStyle = 'FixedSingle'; $lblHook.Visible = $false
+# DEFCON: lista kolejki + ▲▼ (tylko gdy kierownik zdjął blokadę)
+$H_NORMAL = 236; $H_DEFCON = 396
+$lblDef = New-Object Windows.Forms.Label; $lblDef.Location = New-Object Drawing.Point(12, 196); $lblDef.Size = New-Object Drawing.Size(372, 20)
+$lblDef.Font = New-Object Drawing.Font($FONT, 9, [Drawing.FontStyle]::Bold); $lblDef.ForeColor = $cRed; $lblDef.Text = '⚠ DEFCON — sam ustalasz kolejność: zaznacz i przesuń ▲▼'
+$lst = New-Object Windows.Forms.ListBox; $lst.Location = New-Object Drawing.Point(12, 218); $lst.Size = New-Object Drawing.Size(300, 132); $lst.Font = New-Object Drawing.Font($FONT, 10)
+$lst.IntegralHeight = $false
+$bUp = New-Object Windows.Forms.Button; $bUp.Text = '▲'; $bUp.Location = New-Object Drawing.Point(318, 218); $bUp.Size = New-Object Drawing.Size(66, 62); $bUp.Font = New-Object Drawing.Font($FONT, 16, [Drawing.FontStyle]::Bold)
+$bDn = New-Object Windows.Forms.Button; $bDn.Text = '▼'; $bDn.Location = New-Object Drawing.Point(318, 288); $bDn.Size = New-Object Drawing.Size(66, 62); $bDn.Font = $bUp.Font
+foreach ($c in @($lblDef, $lst, $bUp, $bDn)) { $c.Visible = $false }
+$form.Controls.AddRange(@($top, $lblOp, $cmbOp, $lblJob, $lblInfo, $btn, $lblHook, $lblTimer, $lblDef, $lst, $bUp, $bDn))
 
 # --- ikona w zasobniku
 $tray = New-Object Windows.Forms.NotifyIcon
@@ -322,7 +467,12 @@ $menu = New-Object Windows.Forms.ContextMenuStrip
 $miTop = New-Object Windows.Forms.ToolStripMenuItem('Zawsze na wierzchu'); $miTop.Checked = $true
 $miTop.add_Click({ $miTop.Checked = -not $miTop.Checked; $form.TopMost = $miTop.Checked }); [void]$menu.Items.Add($miTop)
 [void]$menu.Items.Add('Otwórz Kuna w przeglądarce', $null, { Start-Process $WEB })
+$miLearn = New-Object Windows.Forms.ToolStripMenuItem('Naucz przyciski PLAY / STOP programu maszyny…')
+$miLearn.add_Click({ try { LearnStart } catch { Log ("nauka: {0}" -f $_.Exception.Message) } }); [void]$menu.Items.Add($miLearn)
+$miHookOff = New-Object Windows.Forms.ToolStripMenuItem('Wyłącz start/stop z programu (wróć do ▶ Play w okienku)')
+$miHookOff.add_Click({ try { if ($cfg.hook) { $cfg.hook.on = $false; SaveCfg; Heartbeat; Refresh-UI } } catch {} }); [void]$menu.Items.Add($miHookOff)
 [void]$menu.Items.Add('Pokaż szefa (test)', $null, { ShowBoss $null })
+$menu.add_Opening({ $miHookOff.Visible = (HookWanted) })
 [void]$menu.Items.Add('-')
 [void]$menu.Items.Add('Zakończ agenta', $null, { $script:quit = $true; $form.Close() })
 $tray.ContextMenuStrip = $menu
@@ -362,6 +512,14 @@ function ShowBoss($j) {
   $bp.Font = New-Object Drawing.Font($FONT, 16, [Drawing.FontStyle]::Bold); $bp.Location = New-Object Drawing.Point(48, 156); $bp.Size = New-Object Drawing.Size(180, 56)
   $bl = New-Object Windows.Forms.Button; $bl.Text = 'Później'; $bl.FlatStyle = 'Flat'; $bl.Font = New-Object Drawing.Font($FONT, 11)
   $bl.Location = New-Object Drawing.Point(240, 164); $bl.Size = New-Object Drawing.Size(120, 42); $bl.BackColor = [Drawing.Color]::White
+  if (Hooked) {
+    # start idzie z programu maszyny — zamiast naszego PLAY podpowiedź
+    $bp.Visible = $false; $bl.Text = 'OK'
+    $hint = New-Object Windows.Forms.Label; $hint.Text = "Naciśnij ▶ PLAY w $(ProgName)"; $hint.Font = New-Object Drawing.Font($FONT, 12.5, [Drawing.FontStyle]::Bold)
+    $hint.ForeColor = $cGreen; $hint.BackColor = $say.BackColor; $hint.Location = New-Object Drawing.Point(48, 150); $hint.Size = New-Object Drawing.Size(325, 26)
+    $bl.Location = New-Object Drawing.Point(48, 182); $bl.Size = New-Object Drawing.Size(120, 40)
+    $bub.Controls.Add($hint)
+  }
   $bub.Controls.AddRange(@($say, $what, $bp, $bl))
   $p.Controls.AddRange(@($pic, $bub))
   # uwaga: obsługa zdarzeń nie widzi zmiennych funkcji — tylko $script:
@@ -389,11 +547,31 @@ function Refresh-UI {
   }
   $idx = 0; for ($i = 0; $i -lt $ops.Count; $i++) { if ($ops[$i].id -eq $script:operator) { $idx = $i + 1 } }
   if ($cmbOp.SelectedIndex -ne $idx -and -not $cmbOp.DroppedDown) { $script:muteCombo = $true; $cmbOp.SelectedIndex = $idx; $script:muteCombo = $false }
+  $hk = Hooked
+  $btn.Visible = -not $hk; $lblHook.Visible = $hk
+  if ($hk) {
+    $lblHook.Text = if ($run) { "■ STOP: przycisk w $(ProgName)" } elseif ($q.Count) { "▶ START: PLAY w $(ProgName)" } else { "start i stop: w $(ProgName)" }
+    $lblHook.BackColor = if ($run) { [Drawing.Color]::FromArgb(255, 245, 245) } elseif ($q.Count) { [Drawing.Color]::FromArgb(240, 255, 244) } else { [Drawing.Color]::FromArgb(247, 250, 252) }
+    $lblHook.ForeColor = if ($run) { $cRed } elseif ($q.Count) { $cGreen } else { $cGray }
+  }
+  # DEFCON: operator sam ustala kolejność
+  $def = $script:defcon -and $q.Count -gt 1
+  foreach ($c in @($lblDef, $lst, $bUp, $bDn)) { $c.Visible = $def }
+  $wantH = if ($def) { $H_DEFCON } else { $H_NORMAL }
+  if ($form.Height -ne $wantH) { $form.Height = $wantH; $form.Top = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Bottom - $wantH - 12 }
+  if ($def) {
+    $items = @(for ($i = 0; $i -lt $q.Count; $i++) { ('{0}. {1}   {2} · {3} płyt' -f ($i + 1), $q[$i].title, $q[$i].exec, $q[$i].sheets) })
+    $have = @($lst.Items | ForEach-Object { [string]$_ })
+    if (($items -join '|') -ne ($have -join '|')) {
+      $lst.BeginUpdate(); $lst.Items.Clear(); [void]$lst.Items.AddRange([object[]]$items); $lst.EndUpdate()
+      for ($i = 0; $i -lt $q.Count; $i++) { if ($q[$i].id -eq $script:selJob) { $lst.SelectedIndex = $i } }
+    }
+  }
   if ($run) {
     $lblJob.Text = [string]$run.title
-    $lblInfo.Text = ('{0} · {1} {2} · {3} płyt' -f (NameOf $run.operator), $run.exec, $run.comm, $run.sheets)
+    $lblInfo.Text = ('{0} · {1} {2} · {3} płyt' -f $(if ($run.operator) { NameOf $run.operator } else { 'kto pracuje? wybierz wyżej' }), $run.exec, $run.comm, $run.sheets)
     $btn.Text = '■  STOP'; $btn.BackColor = $cRed; $btn.Enabled = $true
-    $cmbOp.Enabled = $false
+    $cmbOp.Enabled = -not $run.operator
   } elseif ($q.Count) {
     $n = $q[0]
     $lblJob.Text = 'Następne: ' + [string]$n.title
@@ -413,33 +591,176 @@ function OnOperator {
   $ops = @(OperatorsFor (Kind))
   $script:operator = if ($cmbOp.SelectedIndex -gt 0) { [string]$ops[$cmbOp.SelectedIndex - 1].id } else { '' }
   SaveOperator; Heartbeat
+  # praca ruszyła z programu maszyny, zanim ktoś się wybrał → dopisz operatora
+  $r = RunJob
+  if ($r -and -not $r.operator -and $script:operator) { try { SetDoc "${PFX}jobs" $r.id ([ordered]@{ operator = $script:operator }) -Merge; $script:jobs = @(ActiveJobs); Refresh-UI } catch {} }
 }
-function DoPlay {
+# -Auto = sygnał z programu maszyny: bez okienek z pytaniami (nie zasłaniamy programu), najwyżej dymek
+function NetErr([string]$m, [switch]$Auto) {
+  Log "zapis: $m"
+  if ($Auto) { $tray.ShowBalloonTip(6000, 'KUNA — brak zapisu', "Nie udało się zapisać (sieć?): $m", 'Warning') }
+  else { [Windows.Forms.MessageBox]::Show($form, "Nie udało się zapisać (sieć?): $m", 'KUNA') | Out-Null }
+}
+function DoPlay([switch]$Auto) {
   if ($script:busy) { return }
   $ops = @(OperatorsFor (Kind))
-  if ($ops.Count -and -not $script:operator) {
+  if ($ops.Count -and -not $script:operator -and -not $Auto) {
     [Windows.Forms.MessageBox]::Show($form, 'Najpierw wybierz, kto pracuje na maszynie.', 'KUNA', 'OK', 'Information') | Out-Null
     $form.Show(); $cmbOp.Focus(); $cmbOp.DroppedDown = $true; return
   }
   $script:busy = $true
-  try { $script:jobs = @(ActiveJobs); $q = @(QueueJobs); if (-not (RunJob) -and $q.Count) { StartJob $q[0] }; $script:jobs = @(ActiveJobs) }
-  catch { [Windows.Forms.MessageBox]::Show($form, "Nie udało się zapisać (sieć?): $($_.Exception.Message)", 'KUNA') | Out-Null }
+  try {
+    $script:jobs = @(ActiveJobs); $q = @(QueueJobs)
+    if (-not (RunJob) -and $q.Count) {
+      StartJob $q[0]
+      if ($Auto -and $ops.Count -and -not $script:operator) { $form.Show(); $tray.ShowBalloonTip(6000, 'KUNA — kto pracuje?', "Ruszyło: $($q[0].title). Wybierz w okienku KUNA, kto pracuje.", 'Info') }
+    }
+    $script:jobs = @(ActiveJobs)
+  } catch { NetErr $_.Exception.Message -Auto:$Auto }
   $script:busy = $false; try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) }
 }
-function DoStop {
+function DoStop([switch]$Auto) {
   if ($script:busy) { return }
   $script:busy = $true
   try { $script:jobs = @(ActiveJobs); $r = RunJob; if ($r) { StopJob $r }; $script:jobs = @(ActiveJobs) }
-  catch { [Windows.Forms.MessageBox]::Show($form, "Nie udało się zapisać (sieć?): $($_.Exception.Message)", 'KUNA') | Out-Null }
+  catch { NetErr $_.Exception.Message -Auto:$Auto }
   $script:busy = $false; try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) }
 }
 $btn.add_Click({ try { if (RunJob) { DoStop } else { DoPlay } } catch { Log ("klik: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) } })
 
+# --- DEFCON: przesuwanie zaznaczonego zlecenia w kolejce (▲▼)
+function MoveSel([int]$d) {
+  if (-not $script:defcon) { return }
+  $q = @(QueueJobs); $i = $lst.SelectedIndex; $k = $i + $d
+  if ($i -lt 0 -or $i -ge $q.Count -or $k -lt 0 -or $k -ge $q.Count) { return }
+  if ($d -lt 0) { $b = OrderOf $q[$k]; $new = if ($k -gt 0) { ((OrderOf $q[$k - 1]) + $b) / 2 } else { $b - 1000 } }
+  else { $a = OrderOf $q[$k]; $new = if ($k + 1 -lt $q.Count) { ($a + (OrderOf $q[$k + 1])) / 2 } else { $a + 1000 } }
+  $script:selJob = [string]$q[$i].id
+  try { SetDoc "${PFX}jobs" $q[$i].id ([ordered]@{ order = [double]$new }) -Merge; $script:jobs = @(ActiveJobs); Log "DEFCON: $($q[$i].title) → poz. $($k + 1)" } catch { NetErr $_.Exception.Message }
+  Refresh-UI
+}
+$bUp.add_Click({ try { MoveSel -1 } catch { Log ("defcon: {0}" -f $_.Exception.Message) } })
+$bDn.add_Click({ try { MoveSel 1 } catch { Log ("defcon: {0}" -f $_.Exception.Message) } })
+$lst.add_SelectedIndexChanged({ $q = @(QueueJobs); if ($lst.SelectedIndex -ge 0 -and $lst.SelectedIndex -lt $q.Count) { $script:selJob = [string]$q[$lst.SelectedIndex].id } })
+
+# --- sygnały z programu maszyny (nauczone PLAY / STOP)
+$hookTimer = New-Object Windows.Forms.Timer; $hookTimer.Interval = 150
+$hookTimer.add_Tick({ try { HookTick } catch { Log ("hak: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) } })
+function HookTick {
+  while ($true) {
+    $e = [KunaHook]::Next(); if ($null -eq $e) { break }
+    if ($script:learn) { LearnEv $e; continue }
+    if (-not (Hooked) -or $script:busy) { continue }
+    $isPlay = BtnMatch $e $cfg.hook.play; $isStop = BtnMatch $e $cfg.hook.stop
+    if (-not ($isPlay -or $isStop)) { continue }
+    if (((Get-Date) - $script:lastHook).TotalSeconds -lt 2) { continue }   # podwójne kliknięcie = jeden sygnał
+    $script:lastHook = Get-Date
+    $script:jobs = @(ActiveJobs); $run = RunJob
+    Log ("program: {0} (praca w toku: {1})" -f $(if ($isPlay -and $isStop) { 'PLAY/STOP' } elseif ($isPlay) { 'PLAY' } else { 'STOP' }), [bool]$run)
+    if ($run -and ($isStop -or -not $cfg.hook.stop)) {
+      # STOP (albo PLAY, gdy program nie ma osobnego STOP i ten sam przycisk przełącza) → koniec pracy; bez STOP: PLAY = koniec poprzedniej i start następnej
+      DoStop -Auto
+      if ($isPlay -and -not $cfg.hook.stop) { DoPlay -Auto }
+    } elseif (-not $run -and $isPlay) { DoPlay -Auto }
+  }
+}
+
+# --- nauka: operator klika raz PLAY i raz STOP w programie maszyny
+function LearnStart {
+  if ($isCad) { return }
+  EnsureHook; [KunaHook]::Clear(); $hookTimer.Start()
+  if ($script:learnForm -and -not $script:learnForm.IsDisposed) { $script:learnForm.Activate(); return }
+  $script:learn = @{ step = 'play'; play = $null; stop = $null }
+  $lf = New-Object Windows.Forms.Form; $lf.Text = 'KUNA — połączenie z programem maszyny'; $lf.FormBorderStyle = 'FixedToolWindow'; $lf.TopMost = $true
+  $lf.Size = New-Object Drawing.Size(560, 250); $lf.StartPosition = 'Manual'; $lf.BackColor = [Drawing.Color]::White
+  $wa2 = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $lf.Location = New-Object Drawing.Point(($wa2.Left + ($wa2.Width - 560) / 2), ($wa2.Top + 40))
+  $script:lfHead = New-Object Windows.Forms.Label; $script:lfHead.Location = New-Object Drawing.Point(16, 14); $script:lfHead.Size = New-Object Drawing.Size(520, 34)
+  $script:lfHead.Font = New-Object Drawing.Font($FONT, 15, [Drawing.FontStyle]::Bold); $script:lfHead.ForeColor = $cDark
+  $script:lfText = New-Object Windows.Forms.Label; $script:lfText.Location = New-Object Drawing.Point(18, 52); $script:lfText.Size = New-Object Drawing.Size(520, 104)
+  $script:lfText.Font = New-Object Drawing.Font($FONT, 10); $script:lfText.ForeColor = $cGray
+  $script:lfOk = New-Object Windows.Forms.Button; $script:lfOk.Location = New-Object Drawing.Point(16, 164); $script:lfOk.Size = New-Object Drawing.Size(170, 40)
+  $script:lfOk.BackColor = $cGreen; $script:lfOk.ForeColor = [Drawing.Color]::White; $script:lfOk.FlatStyle = 'Flat'; $script:lfOk.Font = New-Object Drawing.Font($FONT, 11, [Drawing.FontStyle]::Bold)
+  $script:lfSkip = New-Object Windows.Forms.Button; $script:lfSkip.Location = New-Object Drawing.Point(196, 164); $script:lfSkip.Size = New-Object Drawing.Size(170, 40); $script:lfSkip.Text = 'Od nowa'
+  $lfCancel = New-Object Windows.Forms.Button; $lfCancel.Location = New-Object Drawing.Point(436, 164); $lfCancel.Size = New-Object Drawing.Size(100, 40); $lfCancel.Text = 'Anuluj'
+  $lf.Controls.AddRange(@($script:lfHead, $script:lfText, $script:lfOk, $script:lfSkip, $lfCancel))
+  $script:lfOk.add_Click({ try { if ($script:learn.step -eq 'stop') { $script:learn.step = 'done'; LearnShow } elseif ($script:learn.step -eq 'done') { LearnSave } } catch { Log ("nauka: {0}" -f $_.Exception.Message) } })
+  $script:lfSkip.add_Click({ $script:learn = @{ step = 'play'; play = $null; stop = $null }; [KunaHook]::Clear(); LearnShow })
+  $lfCancel.add_Click({ $script:learnForm.Close() })
+  $lf.add_FormClosed({ $script:learn = $null })
+  $script:learnForm = $lf
+  LearnShow
+  $lf.Show(); $lf.Activate()
+}
+function LearnShow {
+  $L = $script:learn; $prog = ProgName
+  $script:lfSkip.Visible = ($L.step -ne 'play')
+  switch ($L.step) {
+    'play' { $script:lfHead.Text = "Krok 1 z 2:  kliknij ▶ PLAY w $prog"
+      $script:lfText.Text = "Przejdź do programu maszyny ($prog) i kliknij jego przycisk PLAY (start) — tak jak przy zwykłej pracy. Jeśli program startuje klawiszem F (np. F5), możesz go nacisnąć.`n`nKUNA zapamięta to miejsce i od teraz sama zauważy start. Uwaga: kliknięcie naprawdę uruchamia program — rób to, gdy maszyna jest gotowa."
+      $script:lfOk.Visible = $false }
+    'stop' { $script:lfHead.Text = "Krok 2 z 2:  kliknij ■ STOP w $prog"
+      $script:lfText.Text = "✓ PLAY zapamiętany: $(BtnText $L.play)`n`nTeraz kliknij przycisk STOP (koniec pracy) w tym samym programie.`nJeśli program nie ma osobnego STOP, kliknij [Bez STOP] — wtedy następny PLAY zakończy poprzednią pracę."
+      $script:lfOk.Text = 'Bez STOP'; $script:lfOk.Visible = $true }
+    'done' { $script:lfHead.Text = '✓ Gotowe — sprawdź i zapisz'
+      $script:lfText.Text = "PLAY:  $(BtnText $L.play)`nSTOP:  $(if ($L.stop) { BtnText $L.stop } else { 'brak — następny PLAY kończy poprzednią pracę' })`n`nPo zapisaniu okienko KUNA nie pokazuje już swojego ▶ Play — start i stop idą z $prog."
+      $script:lfOk.Text = 'Zapisz'; $script:lfOk.Visible = $true }
+  }
+}
+function LearnEv($e) {
+  $L = $script:learn
+  if ($L.step -ne 'play' -and $L.step -ne 'stop') { return }
+  $b = BtnFromEv $e
+  if (-not $b.proc -or $SKIP_PROCS -contains $b.proc.ToLower()) { return }   # pasek zadań, menu Start itp.
+  if ($L.step -eq 'stop' -and $L.play -and $b.proc -ne $L.play.proc) { return }   # STOP musi być w tym samym programie
+  Log ("nauka {0}: {1} [{2}] '{3}'" -f $L.step, (BtnText $b), $b.cls, $b.title)
+  $L[$L.step] = $b
+  $L.step = if ($L.step -eq 'play') { 'stop' } else { 'done' }
+  LearnShow; $script:learnForm.Activate()
+}
+function LearnSave {
+  $L = $script:learn
+  $prog = if ($cfg.hook -and $cfg.hook.prog) { [string]$cfg.hook.prog } else { [string]$L.play.proc }
+  SetCfg 'hook' ([pscustomobject]@{ on = $true; prog = $prog; play = $L.play; stop = $L.stop })
+  SaveCfg
+  $script:learnForm.Close()
+  try { if ($script:popup -and -not $script:popup.IsDisposed) { $script:popup.Close() } } catch {}
+  Log "nauczone przyciski programu: PLAY $(BtnText $L.play) / STOP $(BtnText $L.stop)"
+  Heartbeat; Refresh-UI
+  $tray.ShowBalloonTip(5000, 'KUNA', "Połączono z $prog — start i stop idą teraz z programu maszyny.", 'Info')
+}
+
+# --- komputer kierownika: dymki o tym, co dzieje się na maszynach
+function StNameOf([string]$id) { $s = $script:stList | Where-Object { $_.id -eq $id } | Select-Object -First 1; if ($s -and $s.name) { [string]$s.name } else { $id } }
+function BossPoll {
+  try {
+    $all = @(ActiveJobs -All); $script:online = $true
+    $cur = @{}; foreach ($j in $all) { $cur[[string]$j.id] = $j }
+    if ($null -ne $script:prev) {
+      $msgs = New-Object System.Collections.ArrayList
+      foreach ($j in $all) {
+        $p = $script:prev[[string]$j.id]
+        if (-not $p) { [void]$msgs.Add(('Nowe: {0} → {1}' -f $j.title, (StNameOf $j.station))) }
+        elseif ($p.station -ne [string]$j.station) { [void]$msgs.Add(('✓ {0}: {1} → dalej {2}' -f (StNameOf $p.station), $j.title, (StNameOf $j.station))) }
+        elseif ($p.status -ne 'run' -and $j.status -eq 'run') { [void]$msgs.Add(('▶ {0}: {1}{2}' -f (StNameOf $j.station), $j.title, $(if ($j.operator) { ' · ' + (NameOf $j.operator) } else { '' }))) }
+      }
+      foreach ($id in @($script:prev.Keys)) {
+        if ($cur.ContainsKey($id)) { continue }
+        $p = $script:prev[$id]; $d = $null; try { $d = GetDoc "${PFX}jobs" $id } catch {}
+        if ($d -and $d.status -eq 'done') { [void]$msgs.Add(('✓ Gotowe: {0} ({1})' -f $p.title, (StNameOf $p.station))) }
+      }
+      if ($msgs.Count) { $t = (@($msgs) | Select-Object -First 4) -join "`n"; if ($t.Length -gt 250) { $t = $t.Substring(0, 250) }; $tray.ShowBalloonTip(6000, 'KUNA — produkcja', $t, 'Info'); Log ("dymek: " + ($t -replace "`n", ' | ')) }
+    }
+    $script:prev = @{}; foreach ($j in $all) { $script:prev[[string]$j.id] = [pscustomobject]@{ status = [string]$j.status; station = [string]$j.station; title = [string]$j.title } }
+  } catch { $script:online = $false; Log "odczyt: $($_.Exception.Message)" }
+}
+
 # ------------------------------------------------------------ pętle
 function Poll {
   if ($script:busy) { return }
+  if ($isBossPc) { BossPoll; return }
   try {
     $script:jobs = @(ActiveJobs); $script:online = $true
+    try { $r = GetDoc "${PFX}settings" 'rules'; $script:defcon = [bool]($r -and $r.defcon) } catch {}
     # nowe zlecenie na tę maszynę, jeszcze nie ogłoszone → szef
     $fresh = @($script:jobs | Where-Object { $_.status -eq 'new' -and $_.ann -ne $STATION } | Sort-Object { $o = @($_.order)[0]; if ($o -is [string] -or $null -eq $o) { 0 } else { [double]$o } })
     if ($fresh.Count) { Log ("nowe w kolejce: {0}, cad={1}, run={2}" -f $fresh.Count, $isCad, [bool](RunJob)) }
@@ -462,29 +783,41 @@ function Tick {
     $lblTimer.Text = '{0:00}:{1:00}:{2:00}' -f [Math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds
   }
   if ($script:tick % 30 -eq 0) { Heartbeat }
-  if ($script:tick % 300 -eq 0) { try { $script:users = @(LoadUsers) } catch {}; EnsureStation }
+  if ($script:tick % 300 -eq 0) { try { $script:users = @(LoadUsers) } catch {}; EnsureStation; $script:pnames = @{}; if ($isBossPc) { try { $script:stList = @(LoadStations) } catch {} } }
   if ($script:tick % 5 -eq 0 -and $WATCH) { try { ScanFolder } catch { Log "folder: $($_.Exception.Message)" } }
   if ($script:tick % 4 -eq 0) { Poll }
 }
 
 # ------------------------------------------------------------ start
-Log "start agenta $VER (test=$TEST, folder=$WATCH)"
+Log "start agenta $VER (test=$TEST, folder=$WATCH, rodzaj=$(Kind), program=$(if (HookWanted) { ProgName } else { '-' }))"
 try { $script:users = @(LoadUsers) } catch { Log "użytkownicy: $($_.Exception.Message)" }
+if ($isBossPc) { try { $script:stList = @(LoadStations) } catch { Log "maszyny: $($_.Exception.Message)" } }
 Heartbeat
 Poll
 $timer.Start()
 if ($isCad) {
-  $tray.ShowBalloonTip(4000, 'KUNA', 'Agent działa — komputer zgłoszony jako włączony.', 'Info')
   $ctx = New-Object Windows.Forms.ApplicationContext
   $script:ctx = $ctx
-  $menu.Items[0].Visible = $false; $miTop.Visible = $false
+  $menu.Items[0].Visible = $false; $miTop.Visible = $false; $miLearn.Visible = $false; $miHookOff.Visible = $false
+  $menu.add_Opening({ $miHookOff.Visible = $false })
   $menu.Items[$menu.Items.Count - 1].add_Click({ $script:ctx.ExitThread() })
+  if ($isBossPc) {
+    # komputer kierownika: panel Kuna w przeglądarce (dwuklik w „K”), dymki o starcie/końcu prac
+    $tray.add_DoubleClick({ Start-Process $WEB })
+    $tray.ShowBalloonTip(4000, 'KUNA — kierownik', 'Komputer kierownika zgłoszony. Dymki pokażą start i koniec prac na maszynach.', 'Info')
+    if ($cfg.openWeb -ne $false) { try { Start-Process $WEB } catch {} }
+  } else { $tray.ShowBalloonTip(4000, 'KUNA', 'Agent działa — komputer zgłoszony jako włączony.', 'Info') }
   [Windows.Forms.Application]::Run($ctx)
 } else {
   try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) }
+  if (HookWanted) {
+    try { EnsureHook; $hookTimer.Start(); Log "hak programu maszyny: $([KunaHook]::Running)" } catch { Log "hak: $($_.Exception.Message)" }
+    # włączone w instalatorze, ale przycisków jeszcze nie nauczono → od razu kreator
+    if (-not (Hooked)) { $form.add_Shown({ try { LearnStart } catch { Log ("nauka: {0}" -f $_.Exception.Message) } }) }
+  }
   [Windows.Forms.Application]::Run($form)
 }
-$timer.Stop()
+$timer.Stop(); $hookTimer.Stop()
 Heartbeat -Off
 $tray.Visible = $false; $tray.Dispose()
 Log 'koniec agenta'

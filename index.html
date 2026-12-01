@@ -48,8 +48,30 @@
   .av.sm { width: 22px; height: 22px; font-size: .58rem; }
   #me { cursor: pointer; border: 2px solid #fff; }
 
-  main { flex: 1; overflow: auto; }
+  #wrap { flex: 1; display: flex; min-height: 0; }
+  main { flex: 1; overflow: auto; min-width: 0; }
   .view { padding: 16px; }
+
+  /* ---------- boczny panel: maszyny z rozwijanymi pracami ---------- */
+  #side { flex: 0 0 300px; overflow-y: auto; background: #fff; border-left: 1px solid var(--line); }
+  .side-h { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px; font-size: .78rem; font-weight: 800; text-transform: uppercase; letter-spacing: .6px; color: var(--gray); position: sticky; top: 0; background: #fff; z-index: 2; border-bottom: 1px solid var(--line); }
+  .sm { border-bottom: 1px solid var(--line); }
+  .sm-h { display: flex; align-items: center; gap: 8px; padding: 10px 12px; cursor: pointer; user-select: none; }
+  .sm-h:hover { background: #f7fafc; }
+  .sm-h b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sm.busy .sm-h { background: #f0f7ff; }
+  .sm-spin { width: 14px; height: 14px; border: 2.5px solid #bee3f8; border-top-color: var(--blue); border-radius: 50%; animation: spin 1.2s linear infinite; flex: 0 0 auto; }
+  .sm-b { padding: 0 10px 10px; }
+  .sm-b .qlist { min-height: 30px; }
+  .jcard.mini { padding: 6px 8px; }
+  .jcard.mini .s { margin-top: 2px; }
+  .sm-run { display: flex; align-items: center; gap: 6px; font-size: .76rem; color: var(--blue); font-weight: 700; margin: 0 0 6px; }
+  .sm-hint { font-size: .72rem; color: var(--gray); padding: 0 2px 6px; }
+  .btn-hdr.on { background: #e53e3e; border-color: #e53e3e; color: #fff; }
+  .defcon-chip { background: #e53e3e; color: #fff; font-weight: 800; font-size: .72rem; padding: 4px 9px; letter-spacing: 1px; white-space: nowrap; }
+  .defcon-bar { background: #fff5f5; border: 1.5px solid #feb2b2; color: #822727; padding: 8px 12px; margin-bottom: 12px; font-weight: 600; font-size: .85rem; }
+  .hook-note { background: #f0fff4; border: 1.5px solid #9ae6b4; color: #22543d; padding: 12px 14px; font-weight: 600; max-width: 260px; text-align: center; }
+  @media (max-width: 1000px) { #side { display: none; } }
 
   /* ---------- przyciski / pola ---------- */
   .btn { border: 1.5px solid var(--line); background: #fff; padding: 7px 14px; cursor: pointer; font-weight: 600; }
@@ -264,11 +286,13 @@
   <span id="test-badge" class="test-badge hidden">PIASKOWNICA</span>
   <nav id="nav"></nav>
   <div class="grow"></div>
+  <span id="defcon"></span>
+  <button class="btn-hdr" id="side-btn" onclick="sideToggleAll()" title="Pokaż / ukryj maszyny z kolejkami z boku ekranu">☰ Maszyny</button>
   <span class="hdr-clock" id="clock"></span>
   <span class="av" id="me" onclick="userMenu(event)"></span>
 </header>
 
-<main id="main"></main>
+<div id="wrap"><main id="main"></main><aside id="side" class="hidden"></aside></div>
 
 <div id="screen-login" class="hidden">
   <form class="login-box" onsubmit="doLogin(event)">
@@ -337,6 +361,7 @@ const DEFAULT_STATIONS = [
 
 // ---------------------------------------------------------------- stan
 const S = { me: null, users: [], stations: [], jobs: [], doneToday: [], view: '', myStation: '', dragging: null, hist: null, seen: new Set(),
+  rules: {}, side: null, sideClosed: new Set(JSON.parse(localStorage.getItem('KUNA_SIDE_CLOSED') || '[]')),
   hall: { w: 40, h: 20, objects: [] }, hallEdit: false, hallSel: null, hallDrag: false, hallLink: null };
 let db;
 
@@ -393,8 +418,15 @@ const userByAlias = a => a ? S.users.find(u => (kunaOf(u).alias || '').trim().to
 
 // ---------------------------------------------------------------- stanowiska
 const stationById = id => S.stations.find(s => s.id === id);
-const stationsSorted = () => [...S.stations].sort((a, b) => (a.order || 0) - (b.order || 0));
+// komputer kierownika (agent „Kierownik”, kind 'boss') nie jest maszyną — nie ma kolejki
+const stationsSorted = () => S.stations.filter(s => s.kind !== 'boss').sort((a, b) => (a.order || 0) - (b.order || 0));
+const bossPc = () => S.stations.find(s => s.kind === 'boss');
+// DEFCON: kierownik zdejmuje blokadę — operatorzy sami ustalają kolejność na swoich maszynach
+const defcon = () => !!(S.rules && S.rules.defcon);
+const canReorder = stId => { const st = stationById(stId); return isBoss() || (defcon() && !!st && roleOf(S.me) === st.kind); };
 const isOnline = st => !!st && !!st.seenAt && Date.now() - Date.parse(st.seenAt) < ONLINE_MS;
+// agent na tej maszynie słucha przycisków PLAY/STOP oryginalnego programu (Form AT4, InfoCAM…) — wtedy bez naszego Play
+const hooked = st => !!st && !!st.hook && isOnline(st);
 const canOperate = st => !!S.me && !!st && (isBoss() || roleOf(S.me) === st.kind);
 function svcState(st) {
   const n = st && st.service && st.service.next; if (!n) return '';
@@ -581,6 +613,7 @@ function enterApp(u) {
   });
   db.collection(C_JOBS).where('active', '==', true).onSnapshot(s => { S.jobs = s.docs.map(d => ({ id: d.id, ...d.data() })); checkBoss(); render(); },
     e => toast('Błąd bazy: ' + e.message, 'error', 6000));
+  db.collection(P + 'settings').doc('rules').onSnapshot(d => { S.rules = d.exists ? d.data() : {}; render(); });
   db.collection(P + 'settings').doc('hall').onSnapshot(d => { if (d.exists) S.hall = { w: 40, h: 20, objects: [], ...d.data() }; if (!S.hallDrag) render(); });
   subToday();
   presence(); setInterval(presence, 60000);
@@ -644,8 +677,51 @@ function renderNow() {
   else if (S.view === 'mach') m.innerHTML = machHtml();
   else if (S.view === 'people') { if (!document.querySelector('.people-edit:focus-within')) m.innerHTML = peopleHtml(); }
   m.scrollTop = y;
-  if (S.view === 'board') wireBoard();
+  renderSide(); renderDefcon();
+  wireBoard();
   tick();
+}
+// ---------------------------------------------------------------- DEFCON (przycisk kierownika w nagłówku)
+function renderDefcon() {
+  const on = defcon(), el = $('defcon');
+  el.innerHTML = isBoss()
+    ? `<button class="btn-hdr ${on ? 'on' : ''}" onclick="toggleDefcon()" title="${on ? 'DEFCON włączony — operatorzy sami ustalają kolejność. Kliknij, żeby przywrócić blokadę.' : 'Zdejmij blokadę kolejności — operatorzy sami ustalają, co robią najpierw'}">${on ? '⚠ DEFCON — wyłącz' : 'DEFCON'}</button>`
+    : on ? '<span class="defcon-chip" title="Kierownik zdjął blokadę: sam ustalasz kolejność zleceń na swojej maszynie">DEFCON · kolejność wolna</span>' : '';
+}
+async function toggleDefcon() {
+  const on = !defcon();
+  if (!await confirmBox(on ? '<b>Włączyć DEFCON?</b><br>Blokada kolejności zostanie zdjęta — operatorzy sami ustalają, które zlecenie robią najpierw (na swoich maszynach).'
+    : '<b>Wyłączyć DEFCON?</b><br>Kolejność znów ustala tylko kierownik.', on ? 'Włącz DEFCON' : 'Wyłącz')) return;
+  try { await db.collection(C_SET).doc('rules').set({ defcon: on, by: S.me.id, at: nowIso() }, { merge: true }); toast(on ? 'DEFCON włączony — kolejność wolna' : 'Blokada kolejności przywrócona', on ? 'error' : 'success'); }
+  catch (e) { toast('Błąd: ' + e.message, 'error'); }
+}
+// ---------------------------------------------------------------- BOCZNY PANEL: maszyny z rozwijanymi pracami, przeciąganie kolejności
+const sideOn = () => S.side == null ? localStorage.getItem('KUNA_SIDE') !== '0' : S.side;
+function sideToggleAll() { S.side = !sideOn(); localStorage.setItem('KUNA_SIDE', S.side ? '1' : '0'); render(); }
+function sideToggle(id) { S.sideClosed.has(id) ? S.sideClosed.delete(id) : S.sideClosed.add(id); localStorage.setItem('KUNA_SIDE_CLOSED', JSON.stringify([...S.sideClosed])); render(); }
+function renderSide() {
+  const el = $('side'), show = sideOn() && !S.me.viewer;
+  $('side-btn').style.borderColor = show ? '#dd6b20' : '';
+  el.classList.toggle('hidden', !show);
+  if (!show) return;
+  const y = el.scrollTop;
+  const sts = stationsSorted().filter(s => s.kind !== 'cad');
+  let h = `<div class="side-h"><span>Maszyny · kolejki</span><span class="grow"></span>${defcon() ? '<span class="defcon-chip">DEFCON</span>' : ''}</div>`;
+  sts.forEach(st => {
+    const run = runningAt(st.id), queue = jobsAt(st.id, 'new'), open = !S.sideClosed.has(st.id), op = run && userById(run.operator);
+    h += `<div class="sm ${run ? 'busy' : ''}"><div class="sm-h" onclick="sideToggle('${esc(st.id)}')">
+      <span class="dot ${isOnline(st) ? 'on' : ''}" title="${isOnline(st) ? 'komputer włączony' : 'komputer wyłączony'}"></span><b>${esc(st.name)}</b>
+      ${run ? `<span class="sm-spin" title="pracuje"></span>${avatarHtml(op, 'sm')}` : ''}
+      <span class="chip ${queue.length ? 'orange' : ''}" title="w kolejce">${queue.length}</span><span class="muted">${open ? '▾' : '▸'}</span></div>`;
+    if (open) {
+      h += '<div class="sm-b">';
+      if (run) h += `<div class="sm-run">▶ ${op ? esc(userName(op)) : 'pracuje'} · <span data-since="${esc(run.startedAt)}"></span></div>${jobCard(run, { run: true, mini: true })}`;
+      if (queue.length && canReorder(st.id)) h += `<div class="sm-hint">${isBoss() ? 'Chwyć i przeciągnij, żeby zmienić kolejność (także na inną maszynę)' : 'DEFCON: przeciągnij, żeby ustalić kolejność'}</div>`;
+      h += `<div class="qlist" data-q="${esc(st.id)}" style="${run ? 'margin-top:6px' : ''}">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1, mini: true })).join('') : '<div class="qempty">brak zleceń</div>'}</div></div>`;
+    }
+    h += '</div>';
+  });
+  el.innerHTML = h; el.scrollTop = y;
 }
 function tick() {
   const d = new Date();
@@ -722,17 +798,17 @@ function dueHtml(due) {
 function jobCard(j, o = {}) {
   const ex = userByAlias(j.exec);
   const cls = o.run ? 'run' : o.done ? 'done' : o.n === 1 ? 'next' : '';
-  const drag = isBoss() && o.n ? 'draggable="true"' : '';
+  const drag = o.n && canReorder(j.station) ? 'draggable="true"' : '';
   const route = routeOf(j);
   const more = route.length > 1 && !o.done ? `<span title="trasa">➜ ${route.slice(route.indexOf(j.station) + 1).map(s => esc((stationById(s) || {}).name || s)).join(' ➜ ')}</span>` : '';
   const right = o.done ? `<span class="tiny muted">${fmtTime(j.doneAt)}</span>` : o.sent ? `<span class="tiny muted">${fmtTime(j.createdAt)}</span>` : '';
   const where = o.sent ? `<span>${j.active ? esc((stationById(j.station) || {}).name || '') : '✓ gotowe'}</span>` : '';
-  return `<div class="jcard ${cls}" ${drag} data-job="${esc(j.id)}" onclick="jobDialog('${esc(j.id)}')">
+  return `<div class="jcard ${cls} ${o.mini ? 'mini' : ''}" ${drag} data-job="${esc(j.id)}" onclick="jobDialog('${esc(j.id)}')">
     <div class="t">${o.n ? `<span class="n">${o.n}</span>` : ''}<span class="nm">${esc(j.title)}</span>${right}</div>
     <div class="s">${j.exec ? `<span class="ex">${ex ? avatarHtml(ex, 'sm') + ' ' : ''}${esc(j.exec)}</span>` : ''}${j.comm ? `<span>${esc(j.comm)}</span>` : ''}</div>
     <div class="s">${j.sheets ? `<span>${j.sheets} ark.</span>` : ''}${j.parts ? `<span>${j.parts} elem.</span>` : ''}${j.thick ? `<span>${j.thick} mm</span>` : ''}${dueHtml(j.due)}${more}${where}${j.note ? `<span title="${esc(j.note)}">📝</span>` : ''}</div></div>`;
 }
-// przeciąganie kolejki (tylko kierownik) + upuszczanie plików
+// przeciąganie kolejki (kierownik; przy DEFCON także operator na swojej maszynie) + upuszczanie plików — tablica, Moje stanowisko i boczny panel
 function wireBoard() {
   document.querySelectorAll('.jcard[draggable="true"]').forEach(c => {
     c.addEventListener('dragstart', e => { S.dragging = c.dataset.job; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.dataset.job); });
@@ -756,6 +832,9 @@ function wireBoard() {
       const order = a == null && b == null ? Date.now() : a == null ? b - 1000 : b == null ? a + 1000 : (a + b) / 2;
       const j = S.jobs.find(x => x.id === id), st = q.dataset.q;
       S.dragging = null;
+      if (!j) return;
+      if (j.station !== st && !isBoss()) { toast('Na inną maszynę przenosi tylko kierownik', 'error'); render(); return; }
+      if (!canReorder(st)) { toast('Kolejność ustala kierownik', 'error'); render(); return; }
       const o = { order };
       if (j.station !== st) { o.station = st; o.route = [st]; o.ann = ''; }
       try { await upd(id, o); if (o.station) toast('Przeniesiono na: ' + stationById(st).name, 'success'); } catch (err) { toast('Błąd: ' + err.message, 'error'); }
@@ -850,6 +929,7 @@ function hallSvg() {
       <rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" rx=".15" fill="#f6e7cf" stroke="${sel ? '#dd6b20' : '#b7791f'}" stroke-width="${sel ? .18 : .1}"/>
       <rect x="${d.x + d.w * .3}" y="${d.y + d.h + .1}" width="${d.w * .4}" height=".5" rx=".2" fill="#cbd5e0" stroke="#a0aec0" stroke-width=".05"/>
       <circle cx="${d.x + .32}" cy="${d.y + .32}" r=".14" fill="${on ? '#38a169' : '#a0aec0'}"/>
+      ${(pc => pc ? `<g><title>Komputer kierownika: ${isOnline(pc) ? 'włączony' : 'wyłączony'}</title><rect x="${d.x + d.w - .82}" y="${d.y + .16}" width=".6" height=".4" rx=".04" fill="${isOnline(pc) ? '#38a169' : '#a0aec0'}" stroke="#2d3748" stroke-width=".05"/><rect x="${d.x + d.w - .56}" y="${d.y + .56}" width=".08" height=".1" fill="#2d3748"/><rect x="${d.x + d.w - .68}" y="${d.y + .64}" width=".32" height=".06" fill="#2d3748"/></g>` : '')(bossPc())}
       ${(bosses.length ? bosses : [null]).map((u, i) => { const cx = d.x + d.w / 2 + (i - (n - 1) / 2) * (r * 2.3), id = 'dk' + i;
         const img = u && u.avatar ? String(u.avatar).replace('/upload/', '/upload/c_fill,w_128,h_128,g_face/') : (u ? '' : 'szef.jpg');
         return `<clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath>` + (img
@@ -995,8 +1075,8 @@ const deskBox = () => S.hall.desk && S.hall.desk.x != null ? S.hall.desk : { x: 
 const bossUsers = () => S.users.filter(u => !u.viewer && kunaOf(u).boss);
 const userOnline = u => !!u && ((S.me && u.id === S.me.id) || (!!u.seenAt && Date.now() - Date.parse(u.seenAt) < 150000));
 function deskTipHtml() {
-  const b = bossUsers();
-  return `<b style="font-size:1rem">Biurko kierownika</b><div style="margin-top:8px">${b.length ? b.map(u => `<div style="display:flex;gap:8px;align-items:center;margin:4px 0">${avatarHtml(u)}<div><b>${esc(userName(u))}</b><div class="tiny ${userOnline(u) ? '' : 'muted'}">${userOnline(u) ? '● teraz w programie' : u.seenAt ? 'ostatnio ' + ago(u.seenAt) : 'jeszcze nie logował się'}</div></div></div>`).join('')
+  const b = bossUsers(), pc = bossPc();
+  return `<b style="font-size:1rem">Biurko kierownika</b>${pc ? `<div class="tiny" style="margin-top:4px">💻 komputer kierownika: <b style="color:${isOnline(pc) ? 'var(--green)' : 'var(--gray)'}">${isOnline(pc) ? 'włączony' : 'wyłączony' + (pc.seenAt ? ' · ' + ago(pc.seenAt) : '')}</b></div>` : ''}<div style="margin-top:8px">${b.length ? b.map(u => `<div style="display:flex;gap:8px;align-items:center;margin:4px 0">${avatarHtml(u)}<div><b>${esc(userName(u))}</b><div class="tiny ${userOnline(u) ? '' : 'muted'}">${userOnline(u) ? '● teraz w programie' : u.seenAt ? 'ostatnio ' + ago(u.seenAt) : 'jeszcze nie logował się'}</div></div></div>`).join('')
     : '<div class="tiny muted">Nikt nie ma jeszcze funkcji „Kuna kierownik” — ustawisz to w INDEX (⚙ Funkcje konta) albo w zakładce Ludzie.</div>'}</div>`;
 }
 async function hallScale(f) {
@@ -1220,10 +1300,13 @@ function opHtml() {
         ? `<div class="lbl">Teraz robi ${esc(userName(userById(run.operator)))}</div><div class="big">${esc(run.title)}</div><div class="muted">${esc(run.exec)} ${esc(run.comm || '')} · ${run.sheets || 0} płyt</div><div class="timer" data-since="${esc(run.startedAt)}"></div>`
         : next ? `<div class="lbl">Następne</div><div class="big">${esc(next.title)}</div><div class="muted">${esc(next.exec)} ${esc(next.comm || '')} · ${next.sheets || 0} płyt · ${next.parts || 0} elem.</div>`
         : `<div class="lbl">Kolejka pusta</div><div class="big" style="color:var(--gray)">Brak zleceń ☕</div>`}</div>
-      <div>${run ? `<button class="bigbtn stop" onclick="opStop('${esc(run.id)}')" ${mineRun || isBoss() ? '' : 'disabled'}>■ STOP</button>`
-        : `<button class="bigbtn play" onclick="opPlay('${esc(st.id)}')" ${next ? '' : 'disabled'}>▶ PLAY</button>`}</div></div>
+      <div>${hooked(st) && !isBoss() ? `<div class="hook-note">${run ? '■ Stop' : '▶ Start'} — przyciskiem ${run ? 'STOP' : 'PLAY'} w programie maszyny<br><span class="tiny">${esc(st.prog || '')}</span></div>`
+        : run ? `<button class="bigbtn stop" onclick="opStop('${esc(run.id)}')" ${mineRun || isBoss() ? '' : 'disabled'}>■ STOP</button>`
+        : `<button class="bigbtn play" onclick="opPlay('${esc(st.id)}')" ${next ? '' : 'disabled'}>▶ PLAY</button>`}
+        ${hooked(st) && isBoss() ? `<div class="tiny muted" style="margin-top:6px;max-width:220px">Na maszynie start/stop idzie z programu ${esc(st.prog || 'maszyny')}; tu możesz wymusić ręcznie.</div>` : ''}</div></div>
+    ${defcon() ? '<div class="defcon-bar" style="margin-top:14px">⚠ DEFCON — kierownik zdjął blokadę: sam ustalasz kolejność (przeciągnij zlecenie wyżej lub niżej). Następny PLAY uruchamia pierwsze z listy.</div>' : ''}
     <div class="row2" style="margin-top:16px;align-items:start">
-      <div><div class="qhead"><span>Kolejka (kolejność ustala kierownik)</span><span>${queue.length}</span></div><div class="qlist">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1 })).join('') : '<div class="qempty">pusto</div>'}</div></div>
+      <div><div class="qhead"><span>${defcon() ? 'Kolejka — DEFCON: ustalasz sam' : 'Kolejka (kolejność ustala kierownik)'}</span><span>${queue.length}</span></div><div class="qlist" data-q="${esc(st.id)}">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1 })).join('') : '<div class="qempty">pusto</div>'}</div></div>
       <div><div class="qhead"><span>Zrobione dziś</span><span>${done.length}</span></div><div class="qlist">${done.length ? done.map(s => `<div class="jcard done" onclick="jobDialog('${esc(s.job.id)}')"><div class="t"><span class="nm">${esc(s.job.title)}</span><span class="tiny muted">${fmtTime(s.start)}–${fmtTime(s.end)}</span></div><div class="s"><span>${durTxt(Date.parse(s.end) - Date.parse(s.start))}</span><span>${esc(userName(userById(s.op)))}</span></div></div>`).join('') : '<div class="qempty">jeszcze nic</div>'}</div></div>
     </div></div></div>`;
 }
@@ -1248,11 +1331,11 @@ function showBoss(j) {
   const d = document.createElement('div'); d.id = 'boss';
   d.innerHTML = `<div class="boss-in"><img class="boss-face" src="szef.jpg" alt=""><div class="bubble"><div class="say">Do roboty!</div>
     <div class="what">Nowe zlecenie: <b>${esc(j.title)}</b><br>${esc(j.exec || '')} ${esc(j.comm || '')} · ${j.sheets || 0} płyt · ${j.parts || 0} elem.</div>
-    <div class="acts"><button class="bigbtn play" id="boss-play">▶ PLAY</button><button class="btn" id="boss-later">Później</button></div></div></div>`;
+    <div class="acts">${hooked(stationById(j.station)) ? '<div class="hook-note">Naciśnij PLAY w programie maszyny</div><button class="btn" id="boss-later">OK</button>' : '<button class="bigbtn play" id="boss-play">▶ PLAY</button><button class="btn" id="boss-later">Później</button>'}</div></div></div>`;
   document.body.appendChild(d);
   beep();
   $('boss-later').onclick = () => d.remove();
-  $('boss-play').onclick = async () => { d.remove(); const first = jobsAt(j.station, 'new')[0]; if (first) await startJob(first, S.me.id); go('op'); };
+  if ($('boss-play')) $('boss-play').onclick = async () => { d.remove(); const first = jobsAt(j.station, 'new')[0]; if (first) await startJob(first, S.me.id); go('op'); };
   try { if (Notification.permission === 'granted') new Notification('Do roboty!', { body: j.title, icon: 'szef.jpg' }); else if (Notification.permission === 'default') Notification.requestPermission(); } catch (e) {}
 }
 function beep() {
@@ -1305,6 +1388,7 @@ function machHtml() {
   const edit = isBoss();
   return `<div class="view"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="flex:1">Maszyny</h2>
     ${edit ? '<button class="btn" onclick="addMachine()">＋ Maszyna</button>' : ''}<a class="btn" href="agent/Kuna-Agent.zip" download style="text-decoration:none;color:inherit">⬇ Agent na komputer maszyny</a></div>
+    ${(pc => pc ? `<div class="panel" style="display:flex;align-items:center;gap:10px;padding:10px 16px"><span class="dot ${isOnline(pc) ? 'on' : ''}"></span><b>Komputer kierownika</b><span class="muted">${isOnline(pc) ? 'włączony' : 'wyłączony'} · ${esc(pc.host || '')} ${pc.seenAt ? '· ' + ago(pc.seenAt) : ''}</span></div>` : '')(bossPc())}
     <div class="grid-m">${stationsSorted().map(st => {
       const sv = st.service || {}, s = svcState(st), on = isOnline(st);
       return `<div class="mbox"><h3><span class="dot ${on ? 'on' : ''}"></span>${esc(st.name)}<span class="grow"></span><span class="chip">${esc(KINDS[st.kind] || st.kind)}</span></h3>
@@ -1315,6 +1399,7 @@ function machHtml() {
           <div><span>Ostatni serwis</span><b>${esc(fmtDate(sv.last) || '—')}</b></div>
           <div><span>Następny przegląd</span><b class="${s === 'late' ? 'due-soon' : ''}" style="${s === 'warn' ? 'color:var(--accent2)' : ''}">${esc(fmtDate(sv.next) || '—')}${s === 'late' ? ' ⚠ po terminie' : s === 'warn' ? ' · wkrótce' : ''}</b></div>
           <div><span>Agent</span><b class="tiny">${st.agentVer ? 'wersja ' + esc(st.agentVer) : '—'}</b></div>
+          ${st.kind !== 'cad' ? `<div style="grid-column:1/-1"><span>Start / Stop</span><b class="tiny">${st.hook ? `przyciski PLAY i STOP w programie <span class="chip green">${esc(st.prog || st.hookProc || 'maszyny')}</span>` : 'okienko KUNA ▶ Play / ■ Stop'}</b></div>` : ''}
         </div>
         ${sv.notes ? `<div class="tiny" style="white-space:pre-wrap;margin-bottom:8px">${esc(sv.notes)}</div>` : ''}
         <button class="btn btn-sm" onclick="machineDialog('${esc(st.id)}')">${edit ? '✎ Edytuj / wpisy serwisowe' : 'Szczegóły'}</button></div>`;
@@ -1322,7 +1407,9 @@ function machHtml() {
     <div class="panel" style="margin-top:16px"><h3>Jak podłączyć komputer przy maszynie</h3><ol style="margin-left:18px;line-height:1.7">
       <li>Pobierz <b>Agent na komputer maszyny</b> (przycisk wyżej) i rozpakuj np. do <code>C:\\Kuna</code>.</li>
       <li>Uruchom <b>Instaluj.cmd</b> — wybierz maszynę z listy i folder, do którego trafiają pliki z CAD${TEST ? ' (zaznacz „piaskownica”)' : ''}.</li>
-      <li>Agent startuje sam przy każdym włączeniu komputera: melduje „komputer włączony”, pilnuje folderu i pokazuje okienko ▶ Play / ■ Stop.</li></ol></div></div>`;
+      <li>Przy panelówce i CNC zaznacz <b>„Start i Stop z programu maszyny”</b> (Form AT4 / InfoCAM) — po instalacji agent poprosi, żeby raz kliknąć PLAY, a potem STOP w tym programie, i od tej pory sam je rozpoznaje (bez przycisku Play w okienku KUNA).</li>
+      <li>Na komputerze kierownika wybierz <b>Kierownik</b> — wtedy widać, czy jest włączony, a w rogu ekranu pokazują się dymki o starcie i końcu prac.</li>
+      <li>Agent startuje sam przy każdym włączeniu komputera: melduje „komputer włączony” i pilnuje folderu.</li></ol></div></div>`;
 }
 function machineDialog(id) {
   const st = stationById(id); if (!st) return;
