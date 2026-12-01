@@ -97,7 +97,6 @@
   /* ---------- tablica (przepływ) ---------- */
   .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(250px, 1fr); gap: 0; align-items: start; overflow-x: auto; padding-bottom: 8px; }
   .col { display: flex; flex-direction: column; min-width: 0; padding: 0 7px; position: relative; }
-  .col.from-cad::before { content: ''; position: absolute; left: -9px; top: 58px; width: 18px; height: 18px; background: var(--bg); border-top: 3px solid var(--mid); border-right: 3px solid var(--mid); transform: rotate(45deg); z-index: 2; }
   .mcard { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--mid); padding: 12px 12px 10px; cursor: pointer; transition: box-shadow .15s; }
   .mcard:hover { box-shadow: 0 2px 10px rgba(0,0,0,.08); }
   .mcard.on { border-top-color: var(--green); }
@@ -338,7 +337,7 @@ const DEFAULT_STATIONS = [
 
 // ---------------------------------------------------------------- stan
 const S = { me: null, users: [], stations: [], jobs: [], doneToday: [], view: '', myStation: '', dragging: null, hist: null, seen: new Set(),
-  hall: { w: 40, h: 20, objects: [] }, hallEdit: false, hallSel: null, hallDrag: false };
+  hall: { w: 40, h: 20, objects: [] }, hallEdit: false, hallSel: null, hallDrag: false, hallLink: null };
 let db;
 
 // ---------------------------------------------------------------- drobiazgi
@@ -682,7 +681,7 @@ function boardHtml() {
   sts.forEach(st => {
     const run = runningAt(st.id), queue = jobsAt(st.id, 'new');
     const doneHere = steps.filter(s => s.st === st.id).length;
-    h += `<div class="col ${sts[0].kind === 'cad' && st === sts[1] ? 'from-cad' : ''}" data-col="${esc(st.id)}">${machineCard(st, run, queue.length, doneHere)}`;
+    h += `<div class="col" data-col="${esc(st.id)}">${machineCard(st, run, queue.length, doneHere)}`;
     if (st.kind === 'cad') {
       const to = sts.filter(receivesFiles).map(s => esc(s.name)).join(' i ');
       if (to) h += `<div class="tiny muted" style="margin:8px 2px 0">wysyła pliki do: <b>${to}</b></div>`;
@@ -805,6 +804,7 @@ function hallSvg() {
   const steps = stepsToday();
   let g = `<svg id="hall-svg" viewBox="${-PAD} ${-PAD} ${H.w + PAD * 2} ${H.h + PAD * 2}" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial">
     <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dd6b20"/></marker>
+      <marker id="arrs" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#c53030"/></marker>
       <pattern id="grid1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#e7e2d6" stroke-width=".03"/></pattern>
       <pattern id="grid5" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="url(#grid1)"/><path d="M5 0H0V5" fill="none" stroke="#d8d1c0" stroke-width=".05"/></pattern></defs>
     <rect x="0" y="0" width="${H.w}" height="${H.h}" fill="#fbfaf6"/><rect x="0" y="0" width="${H.w}" height="${H.h}" fill="url(#grid5)"/>
@@ -818,15 +818,30 @@ function hallSvg() {
       <text x="${o.gate ? o.x + o.w / 2 : o.x + .35}" y="${o.gate ? o.y + o.h / 2 + .2 : o.y + .85}" font-size="${Math.min(.65, o.gate ? o.h * .6 : 1, o.w / Math.max(4, o.name.length) * 1.7)}" text-anchor="${o.gate ? 'middle' : 'start'}" fill="#718096" font-weight="700">${esc(o.name)}</text>
       ${edit ? `<rect data-rs="obj:${esc(o.id)}" x="${o.x + o.w - .45}" y="${o.y + o.h - .45}" width=".45" height=".45" fill="#dd6b20" style="cursor:nwse-resize"/>` : ''}</g>`;
   });
-  // przepływ: rysownik CAD wysyła pliki RÓWNOLEGLE do każdej maszyny, która je odbiera (panelówka, CNC)
+  // połączenia (strzałki) między maszynami / biurkiem / strefami — ustawia kierownik; domyślnie CAD → panelówka i CNC
+  const nodes = hallNodes(boxes), lk = hallLinks();
   const ctr = b => [b.x + b.w / 2, b.y + b.h / 2];
   const clip = (bx0, x0, y0, x1, y1) => { const dx = x1 - x0, dy = y1 - y0, tx = dx ? (bx0.w / 2 + .3) / Math.abs(dx) : 1e9, ty = dy ? (bx0.h / 2 + .3) / Math.abs(dy) : 1e9, t = Math.min(tx, ty, 1); return [x0 + dx * t, y0 + dy * t]; };
-  const cad = boxes.find(b => b.st.kind === 'cad');
-  if (cad) boxes.filter(b => receivesFiles(b.st)).forEach(b => {
-    const [ax, ay] = ctr(cad), [bx, by] = ctr(b), [sx, sy] = clip(cad, ax, ay, bx, by), [ex, ey] = clip(b, bx, by, ax, ay);
-    const moving = S.jobs.some(j => j.station === b.st.id && j.status === 'new');
-    g += `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#dd6b20" stroke-width=".12" stroke-dasharray=".4 .3" marker-end="url(#arr)" class="${moving ? 'flowmv' : ''}" opacity=".8"/>`;
+  lk.forEach(l => {
+    const a = nodes[l.from], b = nodes[l.to]; if (!a || !b) return;
+    let [ax, ay] = ctr(a), [bx, by] = ctr(b);
+    if (lk.some(o => o.from === l.to && o.to === l.from)) { // para w obie strony: rozsuń, żeby się nie nakładały
+      const L = Math.hypot(bx - ax, by - ay) || 1, ox = -(by - ay) / L * .3, oy = (bx - ax) / L * .3; ax += ox; ay += oy; bx += ox; by += oy;
+    }
+    const [sx, sy] = clip(a, ax, ay, bx, by), [ex, ey] = clip(b, bx, by, ax, ay);
+    const sel = edit && S.hallSel && S.hallSel.type === 'link' && S.hallSel.id === l.id;
+    const toSt = l.to.startsWith('st:') && l.to.slice(3);
+    const moving = toSt && S.jobs.some(j => j.station === toSt && j.status === 'new');
+    g += `<g data-link="${esc(l.id)}" style="cursor:${edit ? 'pointer' : 'default'}">
+      ${edit ? `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="transparent" stroke-width=".8"/>` : ''}
+      <line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="${sel ? '#c53030' : '#dd6b20'}" stroke-width="${sel ? .2 : .12}" stroke-dasharray=".4 .3" marker-end="url(#${sel ? 'arrs' : 'arr'})" class="${moving ? 'flowmv' : ''}" opacity="${sel ? 1 : .8}"/>
+      ${sel ? `<text x="${(sx + ex) / 2}" y="${(sy + ey) / 2 - .3}" font-size=".6" text-anchor="middle">✂</text>` : ''}</g>`;
   });
+  // podgląd rysowanego połączenia
+  if (edit && S.hallLink && S.hallLink.from && nodes[S.hallLink.from]) {
+    const a = nodes[S.hallLink.from];
+    g += `<rect x="${a.x - .25}" y="${a.y - .25}" width="${a.w + .5}" height="${a.h + .5}" rx=".35" fill="none" stroke="#3182ce" stroke-width=".14" stroke-dasharray=".3 .2"/>`;
+  }
   // biurko kierownika: awatary kierowników, zielona kropka = ktoś z nich jest teraz w Kuna / INDEX
   {
     const d = deskBox(), sel = edit && S.hallSel && S.hallSel.type === 'desk', bosses = bossUsers(), on = bosses.some(userOnline);
@@ -882,7 +897,12 @@ function hallHtml() {
       <span style="display:flex;gap:4px;align-items:center"><button class="btn" onclick="hallScale(1 / 1.15)" ${S.hallSel ? '' : 'disabled'} title="Zmniejsz zaznaczone (klawisz −)">－</button><button class="btn" onclick="hallScale(1.15)" ${S.hallSel ? '' : 'disabled'} title="Powiększ zaznaczone (klawisz +)">＋</button></span>
       <button class="btn" onclick="hallRotate()" ${S.hallSel ? '' : 'disabled'}>↻ Obróć zaznaczone</button>
       <button class="btn btn-red" onclick="hallDelObj()" ${S.hallSel && S.hallSel.type === 'obj' ? '' : 'disabled'}>Usuń strefę</button>
-      <span class="tiny muted" style="flex-basis:100%">Kliknij i przeciągaj maszyny, biurko i strefy (dokładność 10 cm). Zaznaczone: róg ▪ albo －/＋ zmienia wielkość, strzałki na klawiaturze przesuwają o 10 cm (z Shift o 1 m). Dwuklik na strefie = zmiana nazwy. Zapisuje się samo.</span></div>` : ''}
+      <span style="display:flex;gap:6px;align-items:center;padding-left:10px;border-left:2px solid var(--line)">
+        <button class="btn ${S.hallLink ? 'btn-solid' : ''}" onclick="hallLinkMode()">🔗 ${S.hallLink ? 'Zakończ łączenie' : 'Połącz maszyny'}</button>
+        <button class="btn btn-red" onclick="hallDelLink()" ${S.hallSel && S.hallSel.type === 'link' ? '' : 'disabled'}>✂ Zerwij połączenie</button>
+        <button class="btn" onclick="hallFlipLink()" ${S.hallSel && S.hallSel.type === 'link' ? '' : 'disabled'}>⇄ Odwróć kierunek</button></span>
+      ${S.hallLink ? `<span class="chip blue" style="flex-basis:100%;justify-content:flex-start;padding:6px 10px;font-size:.82rem">${S.hallLink.from ? '➜ Teraz kliknij maszynę, DO której ma iść strzałka (puste miejsce = anuluj).' : '🔗 Kliknij maszynę, Z której ma wychodzić strzałka. Możesz łączyć ile chcesz, pod rząd. Esc = koniec.'}</span>` : ''}
+      <span class="tiny muted" style="flex-basis:100%">Kliknij i przeciągaj maszyny, biurko i strefy (dokładność 10 cm). Zaznaczone: róg ▪ albo －/＋ zmienia wielkość, strzałki na klawiaturze przesuwają o 10 cm (z Shift o 1 m). Dwuklik na strefie = zmiana nazwy. Klik w strzałkę zaznacza połączenie (Delete = zerwij). Zapisuje się samo.</span></div>` : ''}
     <div id="hall-wrap" style="background:#fff;border:1px solid var(--line);padding:8px">${hallSvg()}</div>
     <div id="hall-tip" class="hidden" style="position:fixed;z-index:150;background:#fff;border:1px solid var(--line);box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px 14px;min-width:240px;max-width:320px;pointer-events:none;font-size:.85rem"></div></div>`;
 }
@@ -922,10 +942,19 @@ function wireHall() {
   svg.ondblclick = e => { const g = e.target.closest('[data-obj]'); if (!g) return; const o = S.hall.objects.find(x => x.id === g.dataset.obj); const n = prompt('Nazwa strefy', o.name); if (n) { o.name = n.trim(); saveHall(); render(); } };
   svg.onpointerdown = e => {
     if (e.button !== 0) return;
-    const rs = e.target.closest('[data-rs]'), g = e.target.closest('[data-st],[data-obj],[data-desk]');
+    const rs = e.target.closest('[data-rs]'), g = e.target.closest('[data-st],[data-obj],[data-desk]'), ln = e.target.closest('[data-link]');
+    const nodeKey = g && (g.dataset.st ? 'st:' + g.dataset.st : g.dataset.desk ? 'desk:1' : 'obj:' + g.dataset.obj);
+    // tryb łączenia: klik w pierwszą maszynę, potem w kolejne (można kilka pod rząd)
+    if (S.hallLink) {
+      e.preventDefault();
+      if (!nodeKey) { S.hallLink.from = null; render(); return; }
+      if (!S.hallLink.from || S.hallLink.from === nodeKey) { S.hallLink.from = S.hallLink.from === nodeKey ? null : nodeKey; render(); return; }
+      hallAddLink(S.hallLink.from, nodeKey); return;
+    }
+    if (ln && !g && !rs) { e.preventDefault(); S.hallSel = { type: 'link', id: ln.dataset.link }; render(); return; }
     if (!g && !rs) { if (S.hallSel) { S.hallSel = null; render(); } return; }
     e.preventDefault();
-    const key = rs ? rs.dataset.rs : g.dataset.st ? 'st:' + g.dataset.st : g.dataset.desk ? 'desk:1' : 'obj:' + g.dataset.obj;
+    const key = rs ? rs.dataset.rs : nodeKey;
     const sel = { type: key.slice(0, key.indexOf(':')), id: key.slice(key.indexOf(':') + 1) };
     const it = hallItem(sel); if (!it) return;
     S.hallSel = sel;
@@ -983,16 +1012,45 @@ async function hallNudge(dx, dy) {
   renderHallOnly(); clearTimeout(hallNudge.t); hallNudge.t = setTimeout(() => it.save(), 400);
 }
 document.addEventListener('keydown', e => {
-  if (S.view !== 'hall' || !S.hallEdit || !S.hallSel || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+  if (S.view !== 'hall' || !S.hallEdit || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+  if (e.key === 'Escape' && S.hallLink) { S.hallLink = null; render(); return; }
+  if (!S.hallSel) return;
+  if ((e.key === 'Delete' || e.key === 'Backspace') && S.hallSel.type === 'link') { e.preventDefault(); hallDelLink(); return; }
+  if (S.hallSel.type === 'link') return;
   const st = e.shiftKey ? 1 : .1, k = e.key;
   if (k === 'ArrowLeft') hallNudge(-st, 0); else if (k === 'ArrowRight') hallNudge(st, 0); else if (k === 'ArrowUp') hallNudge(0, -st); else if (k === 'ArrowDown') hallNudge(0, st);
   else if (k === '+' || k === '=') hallScale(1.15); else if (k === '-') hallScale(1 / 1.15); else return;
   e.preventDefault();
 });
 function renderHallOnly() { const w = $('hall-wrap'); if (w) { w.innerHTML = hallSvg(); wireHall(); tick(); } }
-async function saveHall() { await db.collection(C_SET).doc('hall').set({ w: S.hall.w, h: S.hall.h, objects: S.hall.objects || [], desk: deskBox() }); }
+async function saveHall() { await db.collection(C_SET).doc('hall').set({ w: S.hall.w, h: S.hall.h, objects: S.hall.objects || [], desk: deskBox(), links: hallLinks() }); }
+// --- połączenia na planie: {id, from, to}; from/to = 'st:<maszyna>' | 'desk:1' | 'obj:<strefa>'
+function hallNodes(boxes = hallBoxes()) {
+  const n = {}; boxes.forEach(b => n['st:' + b.st.id] = b); n['desk:1'] = deskBox(); (S.hall.objects || []).forEach(o => n['obj:' + o.id] = o); return n;
+}
+function hallLinks() {
+  if (Array.isArray(S.hall.links)) return S.hall.links;
+  const cad = stationsSorted().find(s => s.kind === 'cad');   // domyślnie: rysownik → maszyny, które dostają pliki
+  return cad ? stationsSorted().filter(receivesFiles).map(s => ({ id: 'l-' + cad.id + '-' + s.id, from: 'st:' + cad.id, to: 'st:' + s.id })) : [];
+}
+function hallLinkMode() { S.hallLink = S.hallLink ? null : { from: null }; S.hallSel = null; render(); }
+async function hallAddLink(from, to) {
+  const l = hallLinks();
+  if (l.some(x => x.from === from && x.to === to)) { toast('Te maszyny są już połączone w tę stronę', '', 2500); S.hallLink.from = null; render(); return; }
+  S.hall.links = [...l, { id: 'l' + Date.now().toString(36), from, to }];
+  S.hallLink.from = null;   // zostajemy w trybie łączenia — można od razu łączyć kolejne
+  await saveHall(); render();
+}
+async function hallDelLink() {
+  const s = S.hallSel; if (!s || s.type !== 'link') return;
+  S.hall.links = hallLinks().filter(x => x.id !== s.id); S.hallSel = null; await saveHall(); render();
+}
+async function hallFlipLink() {
+  const s = S.hallSel; if (!s || s.type !== 'link') return;
+  S.hall.links = hallLinks().map(x => x.id === s.id ? { ...x, from: x.to, to: x.from } : x); await saveHall(); render();
+}
 function hallToggleEdit() {
-  S.hallEdit = !S.hallEdit; S.hallSel = null;
+  S.hallEdit = !S.hallEdit; S.hallSel = null; S.hallLink = null;
   // przy pierwszym ustawianiu zapisz automatyczny układ, żeby maszyny nie skakały
   if (S.hallEdit) hallBoxes().forEach(b => { if (!(b.st.pos && b.st.pos.x != null)) { b.st.pos = { x: b.x, y: b.y, w: b.w, h: b.h }; db.collection(C_ST).doc(b.st.id).set({ pos: b.st.pos }, { merge: true }); } });
   render();
@@ -1010,7 +1068,9 @@ async function hallRotate() {
 }
 async function hallDelObj() {
   const s = S.hallSel; if (!s || s.type !== 'obj') return;
-  S.hall.objects = S.hall.objects.filter(x => x.id !== s.id); S.hallSel = null; await saveHall(); render();
+  S.hall.objects = S.hall.objects.filter(x => x.id !== s.id);
+  S.hall.links = hallLinks().filter(l => l.from !== 'obj:' + s.id && l.to !== 'obj:' + s.id);   // razem z jej połączeniami
+  S.hallSel = null; await saveHall(); render();
 }
 
 // ---------------------------------------------------------------- okna
