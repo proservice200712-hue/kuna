@@ -584,10 +584,13 @@ function enterApp(u) {
     e => toast('Błąd bazy: ' + e.message, 'error', 6000));
   db.collection(P + 'settings').doc('hall').onSnapshot(d => { if (d.exists) S.hall = { w: 40, h: 20, objects: [], ...d.data() }; if (!S.hallDrag) render(); });
   subToday();
+  presence(); setInterval(presence, 60000);
   go(QS.get('v') || defaultView());
   setInterval(tick, 1000);
   setInterval(() => { if (!S.dragging) render(); }, 20000); // „komputer włączony” wygasa sam
 }
+// obecność jak w INDEX: seenAt w koncie co minutę (w piaskownicy nic nie zapisujemy w kontach)
+function presence() { if (TEST || !S.me || S.me.viewer) return; db.collection(C_USERS).doc(S.me.id).set({ login: S.me.login, seenAt: nowIso() }, { merge: true }).catch(() => {}); }
 let todayUnsub = null, todayKey = '';
 function subToday() {
   const k = todayIso(); if (k === todayKey) return; todayKey = k;
@@ -627,7 +630,8 @@ function go(v) {
   render();
 }
 let rq = 0;
-function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderNow(); }); }
+// requestAnimationFrame + zapas setTimeout: niewidoczne okno (np. zminimalizowane na drugim monitorze) wstrzymuje animację klatek
+function render() { if (rq) return; rq = 1; const go2 = () => { if (!rq) return; rq = 0; renderNow(); }; requestAnimationFrame(go2); setTimeout(go2, 120); }
 function renderNow() {
   if (!S.me) return;
   subToday();
@@ -823,13 +827,30 @@ function hallSvg() {
     const moving = S.jobs.some(j => j.station === b.st.id && j.status === 'new');
     g += `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#dd6b20" stroke-width=".12" stroke-dasharray=".4 .3" marker-end="url(#arr)" class="${moving ? 'flowmv' : ''}" opacity=".8"/>`;
   });
+  // biurko kierownika: awatary kierowników, zielona kropka = ktoś z nich jest teraz w Kuna / INDEX
+  {
+    const d = deskBox(), sel = edit && S.hallSel && S.hallSel.type === 'desk', bosses = bossUsers(), on = bosses.some(userOnline);
+    const r = Math.min(d.h * .3, .75), n = Math.max(1, bosses.length), cy = d.y + d.h * .42;
+    g += `<g data-desk="1" class="hm ${edit ? 'hmov' : ''}" style="cursor:${edit ? 'move' : 'default'}">
+      <rect x="${d.x}" y="${d.y}" width="${d.w}" height="${d.h}" rx=".15" fill="#f6e7cf" stroke="${sel ? '#dd6b20' : '#b7791f'}" stroke-width="${sel ? .18 : .1}"/>
+      <rect x="${d.x + d.w * .3}" y="${d.y + d.h + .1}" width="${d.w * .4}" height=".5" rx=".2" fill="#cbd5e0" stroke="#a0aec0" stroke-width=".05"/>
+      <circle cx="${d.x + .32}" cy="${d.y + .32}" r=".14" fill="${on ? '#38a169' : '#a0aec0'}"/>
+      ${(bosses.length ? bosses : [null]).map((u, i) => { const cx = d.x + d.w / 2 + (i - (n - 1) / 2) * (r * 2.3), id = 'dk' + i;
+        const img = u && u.avatar ? String(u.avatar).replace('/upload/', '/upload/c_fill,w_128,h_128,g_face/') : (u ? '' : 'szef.jpg');
+        return `<clipPath id="${id}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath>` + (img
+          ? `<image href="${esc(img)}" x="${cx - r}" y="${cy - r}" width="${r * 2}" height="${r * 2}" clip-path="url(#${id})" preserveAspectRatio="xMidYMid slice"/>`
+          : `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${esc(u.color || '#718096')}"/><text x="${cx}" y="${cy + r * .35}" font-size="${r * .9}" text-anchor="middle" fill="#fff" font-weight="700">${esc((u.login || '?').slice(0, 3).toUpperCase())}</text>`)
+          + `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${u && userOnline(u) ? '#38a169' : '#fff'}" stroke-width=".08"/>`; }).join('')}
+      <text x="${d.x + d.w / 2}" y="${d.y + d.h - .25}" font-size="${Math.min(.5, d.h / 5, d.w / 7)}" text-anchor="middle" fill="#744210" font-weight="800">Kierownik</text>
+      ${edit ? `<rect data-rs="desk:1" x="${d.x + d.w - .45}" y="${d.y + d.h - .45}" width=".45" height=".45" fill="#dd6b20" style="cursor:nwse-resize"/>` : ''}</g>`;
+  }
   // maszyny
   boxes.forEach(b => {
     const st = b.st, on = isOnline(st), run = runningAt(st.id), qn = jobsAt(st.id, 'new').length, op = run && userById(run.operator);
     const doneN = steps.filter(s => s.st === st.id).length, sel = edit && S.hallSel && S.hallSel.id === st.id;
     const fill = run ? '#ebf8ff' : on ? '#ffffff' : '#eef0f3', stroke = sel ? '#dd6b20' : run ? '#3182ce' : on ? '#38a169' : '#a0aec0';
     let s = Math.min(b.h * .55, 2.2, b.w * .35);
-    if (b.w - s - 1 < st.name.length * .42) s = 0;            // wąskie pole: bez ikony, cała szerokość na napis
+    if ((b.w - s - 1.1) / (Math.max(5, st.name.length) * .56) < .38) s = 0;   // wąskie pole: bez ikony, cała szerokość na napis
     const ix = b.x + .35, iy = b.y + (b.h - s) / 2, tx = s ? ix + s + .35 : b.x + .45;
     const fs = Math.min(.85, b.h / 4.2, (b.w - (tx - b.x) - .4) / (Math.max(5, st.name.length) * .56));
     const status = st.kind === 'cad' ? (on ? 'komputer pracuje' : 'wyłączony') : run ? userName(op) : !on ? 'wyłączony' : qn ? 'czeka na Play' : 'wolne';
@@ -858,9 +879,10 @@ function hallHtml() {
       <div class="fld" style="margin:0"><label>Hala — długość [m]</label><input class="inp" type="number" min="5" step="0.5" value="${H.w}" style="width:90px" onchange="hallSize('w',this.value)"></div>
       <div class="fld" style="margin:0"><label>szerokość [m]</label><input class="inp" type="number" min="5" step="0.5" value="${H.h}" style="width:90px" onchange="hallSize('h',this.value)"></div>
       <button class="btn" onclick="hallAddObj(false)">＋ Strefa (magazyn, biuro…)</button><button class="btn" onclick="hallAddObj(true)">＋ Brama / drzwi</button>
+      <span style="display:flex;gap:4px;align-items:center"><button class="btn" onclick="hallScale(1 / 1.15)" ${S.hallSel ? '' : 'disabled'} title="Zmniejsz zaznaczone (klawisz −)">－</button><button class="btn" onclick="hallScale(1.15)" ${S.hallSel ? '' : 'disabled'} title="Powiększ zaznaczone (klawisz +)">＋</button></span>
       <button class="btn" onclick="hallRotate()" ${S.hallSel ? '' : 'disabled'}>↻ Obróć zaznaczone</button>
       <button class="btn btn-red" onclick="hallDelObj()" ${S.hallSel && S.hallSel.type === 'obj' ? '' : 'disabled'}>Usuń strefę</button>
-      <span class="tiny muted" style="flex-basis:100%">Przeciągaj maszyny i strefy myszą (siatka 0,5 m), róg ▪ zmienia wymiar, dwuklik na strefie = zmiana nazwy. Zapisuje się samo.</span></div>` : ''}
+      <span class="tiny muted" style="flex-basis:100%">Kliknij i przeciągaj maszyny, biurko i strefy (dokładność 10 cm). Zaznaczone: róg ▪ albo －/＋ zmienia wielkość, strzałki na klawiaturze przesuwają o 10 cm (z Shift o 1 m). Dwuklik na strefie = zmiana nazwy. Zapisuje się samo.</span></div>` : ''}
     <div id="hall-wrap" style="background:#fff;border:1px solid var(--line);padding:8px">${hallSvg()}</div>
     <div id="hall-tip" class="hidden" style="position:fixed;z-index:150;background:#fff;border:1px solid var(--line);box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px 14px;min-width:240px;max-width:320px;pointer-events:none;font-size:.85rem"></div></div>`;
 }
@@ -878,10 +900,13 @@ function wireHall() {
   const svg = $('hall-svg'); if (!svg) return;
   const tip = $('hall-tip');
   svg.onmousemove = e => {
-    const g = e.target.closest('[data-st]');
+    const g = e.target.closest('[data-st],[data-desk]');
     if (!g || S.hallDrag) { tip.classList.add('hidden'); return; }
-    const st = stationById(g.dataset.st); if (!st) return;
-    if (tip.dataset.st !== st.id || tip.classList.contains('hidden')) { tip.innerHTML = hallTipHtml(st); tip.dataset.st = st.id; tick(); }
+    const key = g.dataset.st || 'desk';
+    if (tip.dataset.st !== key || tip.classList.contains('hidden')) {
+      if (key === 'desk') tip.innerHTML = deskTipHtml(); else { const st = stationById(key); if (!st) return; tip.innerHTML = hallTipHtml(st); }
+      tip.dataset.st = key; tick();
+    }
     tip.classList.remove('hidden');
     const r = tip.getBoundingClientRect();
     tip.style.left = Math.min(window.innerWidth - r.width - 10, e.clientX + 16) + 'px';
@@ -890,42 +915,82 @@ function wireHall() {
   svg.onmouseleave = () => tip.classList.add('hidden');
   svg.onclick = e => { if (S.hallEdit) return; const g = e.target.closest('[data-st]'); if (g) machineDialog(g.dataset.st); };
   if (!(S.hallEdit && isBoss())) return;
-  const toM = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
-  const snap = v => Math.round(v * 2) / 2;
-  svg.ondblclick = e => { const g = e.target.closest('[data-obj]'); if (!g) return; const o = S.hall.objects.find(x => x.id === g.dataset.obj); const n = prompt('Nazwa strefy', o.name); if (n) { o.name = n.trim(); saveHall(); } };
+  // UWAGA: plan rysuje się od nowa w trakcie przeciągania — przeliczać mysz zawsze na AKTUALNYM <svg>
+  // (stary, odpięty element dawał zły przelicznik i maszyna „skakała” do narożnika)
+  const toM = e => { const sv = $('hall-svg'), p = sv.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(sv.getScreenCTM().inverse()); };
+  const snap = v => Math.round(v * 10) / 10;
+  svg.ondblclick = e => { const g = e.target.closest('[data-obj]'); if (!g) return; const o = S.hall.objects.find(x => x.id === g.dataset.obj); const n = prompt('Nazwa strefy', o.name); if (n) { o.name = n.trim(); saveHall(); render(); } };
   svg.onpointerdown = e => {
-    const rs = e.target.closest('[data-rs]'), g = e.target.closest('[data-st],[data-obj]');
-    if (!g && !rs) { S.hallSel = null; renderHallOnly(); return; }
+    if (e.button !== 0) return;
+    const rs = e.target.closest('[data-rs]'), g = e.target.closest('[data-st],[data-obj],[data-desk]');
+    if (!g && !rs) { if (S.hallSel) { S.hallSel = null; render(); } return; }
     e.preventDefault();
-    const m0 = toM(e);
-    let item, type;
-    const key = rs ? rs.dataset.rs : g.dataset.st ? 'st:' + g.dataset.st : 'obj:' + g.dataset.obj;
-    const [t, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
-    if (t === 'st') { const b = hallBoxes().find(x => x.st.id === id); item = { x: b.x, y: b.y, w: b.w, h: b.h }; type = 'st'; }
-    else { item = S.hall.objects.find(x => x.id === id); type = 'obj'; }
-    S.hallSel = { type, id };
-    const start = { ...item }, resize = !!rs;
+    const key = rs ? rs.dataset.rs : g.dataset.st ? 'st:' + g.dataset.st : g.dataset.desk ? 'desk:1' : 'obj:' + g.dataset.obj;
+    const sel = { type: key.slice(0, key.indexOf(':')), id: key.slice(key.indexOf(':') + 1) };
+    const it = hallItem(sel); if (!it) return;
+    S.hallSel = sel;
+    const m0 = toM(e), start = { ...it.box }, resize = !!rs;
+    let moved = false;
     S.hallDrag = true;
     const move = ev => {
       const m = toM(ev), dx = m.x - m0.x, dy = m.y - m0.y;
-      const n = resize ? { ...start, w: Math.max(1, snap(start.w + dx)), h: Math.max(1, snap(start.h + dy)) }
-                       : { ...start, x: Math.min(S.hall.w - start.w, Math.max(0, snap(start.x + dx))), y: Math.min(S.hall.h - start.h, Math.max(0, snap(start.y + dy))) };
-      if (type === 'st') { const st = stationById(id); st.pos = { ...(st.pos || {}), ...n }; } else Object.assign(item, n);
+      if (!moved && Math.abs(dx) + Math.abs(dy) < .05) return;
+      moved = true;
+      it.set(resize ? { w: Math.max(.8, snap(start.w + dx)), h: Math.max(.6, snap(start.h + dy)) }
+                    : { x: Math.min(S.hall.w - start.w, Math.max(0, snap(start.x + dx))), y: Math.min(S.hall.h - start.h, Math.max(0, snap(start.y + dy))) });
       renderHallOnly();
     };
     const up = async () => {
       window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
       S.hallDrag = false;
-      if (type === 'st') { const st = stationById(id); if (st.pos) await db.collection(C_ST).doc(id).set({ pos: st.pos }, { merge: true }); }
-      else await saveHall();
+      if (moved) await it.save();
       render();
     };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     renderHallOnly();
   };
 }
+// zaznaczony element planu: maszyna (st), strefa (obj) albo biurko kierownika (desk)
+function hallItem(sel) {
+  if (!sel) return null;
+  if (sel.type === 'st') {
+    const b = hallBoxes().find(x => x.st.id === sel.id); if (!b) return null;
+    return { box: { x: b.x, y: b.y, w: b.w, h: b.h }, set: n => { const st = stationById(sel.id); st.pos = { x: b.x, y: b.y, w: b.w, h: b.h, ...(st.pos || {}), ...n }; },
+      save: () => db.collection(C_ST).doc(sel.id).set({ pos: stationById(sel.id).pos }, { merge: true }) };
+  }
+  if (sel.type === 'desk') { const d = deskBox(); return { box: { ...d }, set: n => { S.hall.desk = { ...deskBox(), ...n }; }, save: saveHall }; }
+  const o = (S.hall.objects || []).find(x => x.id === sel.id); if (!o) return null;
+  return { box: { x: o.x, y: o.y, w: o.w, h: o.h }, set: n => Object.assign(o, n), save: saveHall };
+}
+const deskBox = () => S.hall.desk && S.hall.desk.x != null ? S.hall.desk : { x: Math.max(0, S.hall.w - 6), y: Math.max(0, S.hall.h - 4), w: 4, h: 2.4 };
+const bossUsers = () => S.users.filter(u => !u.viewer && kunaOf(u).boss);
+const userOnline = u => !!u && ((S.me && u.id === S.me.id) || (!!u.seenAt && Date.now() - Date.parse(u.seenAt) < 150000));
+function deskTipHtml() {
+  const b = bossUsers();
+  return `<b style="font-size:1rem">Biurko kierownika</b><div style="margin-top:8px">${b.length ? b.map(u => `<div style="display:flex;gap:8px;align-items:center;margin:4px 0">${avatarHtml(u)}<div><b>${esc(userName(u))}</b><div class="tiny ${userOnline(u) ? '' : 'muted'}">${userOnline(u) ? '● teraz w programie' : u.seenAt ? 'ostatnio ' + ago(u.seenAt) : 'jeszcze nie logował się'}</div></div></div>`).join('')
+    : '<div class="tiny muted">Nikt nie ma jeszcze funkcji „Kuna kierownik” — ustawisz to w INDEX (⚙ Funkcje konta) albo w zakładce Ludzie.</div>'}</div>`;
+}
+async function hallScale(f) {
+  const it = hallItem(S.hallSel); if (!it) return;
+  const b = it.box, w = Math.max(.8, Math.round(b.w * f * 10) / 10), h = Math.max(.6, Math.round(b.h * f * 10) / 10);
+  it.set({ w, h, x: Math.min(S.hall.w - w, Math.max(0, Math.round((b.x + (b.w - w) / 2) * 10) / 10)), y: Math.min(S.hall.h - h, Math.max(0, Math.round((b.y + (b.h - h) / 2) * 10) / 10)) });
+  renderHallOnly(); await it.save();
+}
+async function hallNudge(dx, dy) {
+  const it = hallItem(S.hallSel); if (!it) return;
+  const b = it.box;
+  it.set({ x: Math.min(S.hall.w - b.w, Math.max(0, Math.round((b.x + dx) * 10) / 10)), y: Math.min(S.hall.h - b.h, Math.max(0, Math.round((b.y + dy) * 10) / 10)) });
+  renderHallOnly(); clearTimeout(hallNudge.t); hallNudge.t = setTimeout(() => it.save(), 400);
+}
+document.addEventListener('keydown', e => {
+  if (S.view !== 'hall' || !S.hallEdit || !S.hallSel || /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return;
+  const st = e.shiftKey ? 1 : .1, k = e.key;
+  if (k === 'ArrowLeft') hallNudge(-st, 0); else if (k === 'ArrowRight') hallNudge(st, 0); else if (k === 'ArrowUp') hallNudge(0, -st); else if (k === 'ArrowDown') hallNudge(0, st);
+  else if (k === '+' || k === '=') hallScale(1.15); else if (k === '-') hallScale(1 / 1.15); else return;
+  e.preventDefault();
+});
 function renderHallOnly() { const w = $('hall-wrap'); if (w) { w.innerHTML = hallSvg(); wireHall(); tick(); } }
-async function saveHall() { await db.collection(C_SET).doc('hall').set({ w: S.hall.w, h: S.hall.h, objects: S.hall.objects || [] }); }
+async function saveHall() { await db.collection(C_SET).doc('hall').set({ w: S.hall.w, h: S.hall.h, objects: S.hall.objects || [], desk: deskBox() }); }
 function hallToggleEdit() {
   S.hallEdit = !S.hallEdit; S.hallSel = null;
   // przy pierwszym ustawianiu zapisz automatyczny układ, żeby maszyny nie skakały
@@ -939,10 +1004,9 @@ async function hallAddObj(gate) {
   S.hall.objects = [...(S.hall.objects || []), o]; S.hallSel = { type: 'obj', id: o.id }; await saveHall(); render();
 }
 async function hallRotate() {
-  const s = S.hallSel; if (!s) return;
-  if (s.type === 'st') { const st = stationById(s.id), b = hallBoxes().find(x => x.st.id === s.id); st.pos = { x: b.x, y: b.y, w: b.h, h: b.w }; await db.collection(C_ST).doc(s.id).set({ pos: st.pos }, { merge: true }); }
-  else { const o = S.hall.objects.find(x => x.id === s.id); [o.w, o.h] = [o.h, o.w]; await saveHall(); }
-  render();
+  const it = hallItem(S.hallSel); if (!it) return;
+  const b = it.box; it.set({ w: b.h, h: b.w, x: Math.min(S.hall.w - b.h, b.x), y: Math.min(S.hall.h - b.w, b.y) });
+  renderHallOnly(); await it.save();
 }
 async function hallDelObj() {
   const s = S.hallSel; if (!s || s.type !== 'obj') return;
