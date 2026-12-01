@@ -1,0 +1,15 @@
+KUNA — agent na komputer przy maszynie
+======================================
+
+1. Rozpakuj cały folder np. do C:\Kuna (nie zostawiaj w Pobranych).
+2. Uruchom Instaluj.cmd:
+   - wybierz maszynę (Panelówka, CNC, Lakiernia, Rysownik CAD),
+   - wskaż folder, do którego rysownik wysyła pliki na tę maszynę
+     (Rysownik CAD i Lakiernia: zostaw puste — agent tylko zgłasza „komputer włączony”),
+   - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc).
+3. Gotowe. Agent startuje sam po włączeniu komputera.
+   - małe okienko w prawym dolnym rogu: kto pracuje, następne zlecenie, ▶ PLAY / ■ STOP,
+   - ikona „K” przy zegarze: pokaż okienko, otwórz Kuna w przeglądarce, zakończ.
+4. Odinstalowanie: Instaluj.cmd → Odinstaluj.
+
+Dziennik agenta: %APPDATA%\Kuna\agent.log

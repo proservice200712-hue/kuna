@@ -1,0 +1,1286 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KUNA — POL-SERVICE Expo</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23dd6b20'/%3E%3Ctext x='16' y='23' font-family='Segoe UI,Arial' font-weight='800' font-size='20' fill='%23fff' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E">
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+<style>
+  :root {
+    --dark: #1a202c; --dark2: #2d3748; --gray: #4a5568; --mid: #a0aec0; --line: #e2e8f0; --bg: #f4f6f8; --white: #fff;
+    --accent: #dd6b20; --accent2: #c05621; --red: #e53e3e; --green: #38a169; --blue: #3182ce; --yellow: #d69e2e;
+    --font: 'Segoe UI', Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; }
+  body { font-family: var(--font); background: var(--bg); color: var(--dark); display: flex; flex-direction: column; font-size: 14px; }
+  button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+  .hidden { display: none !important; }
+  a { color: var(--blue); }
+
+  /* ---------- nagłówek ---------- */
+  header { flex: 0 0 auto; display: flex; align-items: center; gap: 14px; padding: 0 16px; height: 54px; background: var(--dark); color: #fff; }
+  .logo { display: flex; align-items: center; gap: 9px; font-weight: 800; letter-spacing: 3px; font-size: 1.15rem; cursor: pointer; user-select: none; }
+  .logo .k { width: 30px; height: 30px; background: var(--accent); display: grid; place-items: center; letter-spacing: 0; font-size: 1.05rem; }
+  .logo small { font-weight: 500; letter-spacing: .5px; font-size: .72rem; color: var(--mid); }
+  nav { display: flex; gap: 2px; margin-left: 10px; }
+  nav button { background: none; border: 0; color: #cbd5e0; padding: 17px 14px 15px; cursor: pointer; font-weight: 600; border-bottom: 3px solid transparent; }
+  nav button:hover { color: #fff; }
+  nav button.on { color: #fff; border-bottom-color: var(--accent); }
+  .grow { flex: 1; }
+  .hdr-clock { color: #cbd5e0; font-variant-numeric: tabular-nums; font-size: .9rem; }
+  .btn-hdr { background: none; border: 1.5px solid #4a5568; color: #e2e8f0; padding: 5px 12px; cursor: pointer; font-weight: 600; font-size: .82rem; }
+  .btn-hdr:hover { border-color: #a0aec0; color: #fff; }
+  .test-badge { background: #d69e2e; color: #1a202c; font-weight: 800; font-size: .7rem; padding: 3px 8px; letter-spacing: 1px; }
+
+  .av { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; font-weight: 700; font-size: .72rem; overflow: hidden; flex: 0 0 auto; text-transform: uppercase; }
+  .av img { width: 100%; height: 100%; object-fit: cover; }
+  .av.lg { width: 44px; height: 44px; font-size: .9rem; }
+  .av.xl { width: 64px; height: 64px; font-size: 1.2rem; }
+  .av.sm { width: 22px; height: 22px; font-size: .58rem; }
+  #me { cursor: pointer; border: 2px solid #fff; }
+
+  main { flex: 1; overflow: auto; }
+  .view { padding: 16px; }
+
+  /* ---------- przyciski / pola ---------- */
+  .btn { border: 1.5px solid var(--line); background: #fff; padding: 7px 14px; cursor: pointer; font-weight: 600; }
+  .btn:hover { border-color: var(--mid); }
+  .btn-solid { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn-solid:hover { background: var(--accent2); border-color: var(--accent2); }
+  .btn-red { color: var(--red); border-color: #feb2b2; }
+  .btn-sm { padding: 4px 9px; font-size: .8rem; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .fld { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+  .fld label { font-size: .75rem; font-weight: 700; color: var(--gray); text-transform: uppercase; letter-spacing: .4px; }
+  .fld input, .fld select, .fld textarea, .inp { border: 1.5px solid var(--line); padding: 7px 9px; background: #fff; outline: none; }
+  .fld input:focus, .fld select:focus, .fld textarea:focus, .inp:focus { border-color: var(--accent); }
+  .row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .muted { color: var(--gray); }
+  .tiny { font-size: .75rem; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; font-size: .74rem; font-weight: 700; background: #edf2f7; color: var(--gray); white-space: nowrap; }
+  .chip.green { background: #c6f6d5; color: #22543d; }
+  .chip.blue { background: #bee3f8; color: #2a4365; }
+  .chip.red { background: #fed7d7; color: #822727; }
+  .chip.orange { background: #feebc8; color: #7b341e; }
+
+  /* ---------- logowanie ---------- */
+  #screen-login { position: fixed; inset: 0; background: var(--dark); display: flex; align-items: center; justify-content: center; z-index: 50; }
+  .login-box { background: #fff; width: 420px; max-width: 94vw; padding: 30px 30px 24px; }
+  .login-box h1 { display: flex; align-items: center; gap: 12px; font-size: 1.5rem; letter-spacing: 4px; margin-bottom: 4px; }
+  .login-box h1 .k { width: 40px; height: 40px; background: var(--accent); color: #fff; display: grid; place-items: center; letter-spacing: 0; }
+  .login-box p { color: var(--gray); margin-bottom: 18px; font-size: .85rem; }
+  .hdr-clock { white-space: nowrap; }
+
+  .login-team { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+  .la { background: none; border: 0; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 64px; font-size: .72rem; color: var(--gray); }
+  .la .av { width: 46px; height: 46px; font-size: .85rem; outline: 3px solid transparent; outline-offset: 2px; }
+  .la.on .av { outline-color: var(--accent); }
+  .login-err { color: var(--red); min-height: 20px; font-size: .85rem; margin: 6px 0; }
+
+  /* ---------- pasek podsumowania ---------- */
+  .sumbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; }
+  .sum { background: #fff; border: 1px solid var(--line); padding: 10px 16px; min-width: 150px; }
+  .sum b { display: block; font-size: 1.6rem; line-height: 1.1; font-variant-numeric: tabular-nums; }
+  .sum span { font-size: .75rem; color: var(--gray); font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+  .sum.hl b { color: var(--green); }
+
+  /* ---------- tablica (przepływ) ---------- */
+  .board { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(250px, 1fr); gap: 0; align-items: start; overflow-x: auto; padding-bottom: 8px; }
+  .col { display: flex; flex-direction: column; min-width: 0; padding: 0 7px; position: relative; }
+  .col.from-cad::before { content: ''; position: absolute; left: -9px; top: 58px; width: 18px; height: 18px; background: var(--bg); border-top: 3px solid var(--mid); border-right: 3px solid var(--mid); transform: rotate(45deg); z-index: 2; }
+  .mcard { background: #fff; border: 1px solid var(--line); border-top: 4px solid var(--mid); padding: 12px 12px 10px; cursor: pointer; transition: box-shadow .15s; }
+  .mcard:hover { box-shadow: 0 2px 10px rgba(0,0,0,.08); }
+  .mcard.on { border-top-color: var(--green); }
+  .mcard.busy { border-top-color: var(--blue); }
+  .mcard.off { background: #f7f7f7; }
+  .mc-h { display: flex; align-items: center; gap: 8px; }
+  .mc-h h3 { font-size: 1rem; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mid); flex: 0 0 auto; }
+  .dot.on { background: var(--green); box-shadow: 0 0 0 3px rgba(56,161,105,.2); }
+  .pc-state { font-size: .75rem; color: var(--gray); margin: 2px 0 10px 18px; }
+  .svc { font-size: 1rem; line-height: 1; padding: 2px; }
+  .svc.warn { filter: drop-shadow(0 0 2px #dd6b20); }
+  .svc.late { animation: blink 1.2s infinite; }
+  @keyframes blink { 50% { opacity: .25; } }
+  .mc-body { display: flex; align-items: center; gap: 12px; min-height: 76px; }
+  .mico { position: relative; width: 68px; height: 68px; flex: 0 0 auto; display: grid; place-items: center; }
+  .mico svg.ic { width: 46px; height: 46px; }
+  .mico .ring { position: absolute; inset: 0; border-radius: 50%; border: 4px solid #e2e8f0; }
+  .busy .mico .ring { border-color: #bee3f8; border-top-color: var(--blue); animation: spin 1s linear infinite; }
+  .busy .mico.saw svg.ic { animation: spin 1.6s linear infinite; }
+  .off .mico svg.ic { opacity: .35; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .mc-run { min-width: 0; flex: 1; }
+  .mc-op { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+  .mc-op .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .timer { font-variant-numeric: tabular-nums; font-weight: 800; font-size: 1.15rem; color: var(--blue); }
+  .mc-job { font-size: .8rem; color: var(--gray); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+  .mc-idle { color: var(--gray); font-size: .85rem; }
+  .mc-f { display: flex; gap: 6px; margin-top: 10px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: .75rem; color: var(--gray); }
+  .mc-f b { color: var(--dark); }
+
+  .qhead { display: flex; align-items: center; justify-content: space-between; margin: 14px 2px 6px; font-size: .72rem; font-weight: 800; color: var(--gray); text-transform: uppercase; letter-spacing: .6px; }
+  .qlist { display: flex; flex-direction: column; gap: 6px; min-height: 46px; padding-bottom: 4px; }
+  .qlist.drop { outline: 2px dashed var(--accent); outline-offset: 2px; }
+  .qempty { color: var(--mid); font-size: .8rem; padding: 10px 4px; text-align: center; border: 1px dashed var(--line); }
+  .jcard { background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--mid); padding: 8px 10px; cursor: pointer; position: relative; }
+  .jcard:hover { border-color: var(--mid); }
+  .jcard.run { border-left-color: var(--blue); background: #f0f7ff; }
+  .jcard.next { border-left-color: var(--accent); }
+  .jcard.done { border-left-color: var(--green); }
+  .jcard[draggable="true"] { cursor: grab; }
+  .jcard.dragging { opacity: .35; }
+  .jcard .t { display: flex; align-items: center; gap: 6px; font-weight: 700; }
+  .jcard .t .n { font-size: .7rem; color: #fff; background: var(--gray); min-width: 20px; height: 18px; display: grid; place-items: center; padding: 0 4px; }
+  .jcard.next .t .n { background: var(--accent); }
+  .jcard .t .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .jcard .s { font-size: .76rem; color: var(--gray); margin-top: 3px; display: flex; flex-wrap: wrap; gap: 4px 10px; }
+  .jcard .ex { font-weight: 700; color: var(--dark); }
+  .due-soon { color: var(--red) !important; font-weight: 700; }
+  .drop-line { height: 3px; background: var(--accent); margin: -1px 0; }
+  .dropzone { border: 2px dashed var(--line); color: var(--gray); font-size: .78rem; padding: 10px; text-align: center; margin-top: 6px; }
+  .dropzone.over { border-color: var(--accent); color: var(--accent); background: #fffaf0; }
+
+  /* ---------- okna ---------- */
+  .modal-bg { position: fixed; inset: 0; background: rgba(26,32,44,.55); display: flex; align-items: flex-start; justify-content: center; z-index: 100; padding: 40px 12px; overflow: auto; }
+  .modal { background: #fff; width: 560px; max-width: 100%; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
+  .modal.wide { width: 980px; }
+  .modal-h { display: flex; align-items: center; gap: 10px; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+  .modal-h h2 { font-size: 1.1rem; flex: 1; }
+  .modal-x { background: none; border: 0; font-size: 1.4rem; cursor: pointer; color: var(--gray); line-height: 1; }
+  .modal-b { padding: 16px 18px; }
+  .modal-f { display: flex; gap: 8px; justify-content: flex-end; padding: 12px 18px; border-top: 1px solid var(--line); background: #fafbfc; flex-wrap: wrap; }
+  .modal-f .l { margin-right: auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .kv { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 16px; margin-bottom: 14px; }
+  .kv div span { display: block; font-size: .7rem; font-weight: 700; color: var(--gray); text-transform: uppercase; letter-spacing: .4px; }
+  .kv div b { font-size: .95rem; }
+  h4.sec { font-size: .78rem; text-transform: uppercase; letter-spacing: .6px; color: var(--gray); margin: 16px 0 8px; }
+  .route { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .route .rs { border: 1.5px solid var(--line); background: #fff; padding: 5px 10px; font-weight: 600; cursor: pointer; }
+  .route .rs.on { border-color: var(--accent); background: #fffaf0; color: var(--accent2); }
+  .route .rs.cur { border-color: var(--blue); background: #ebf8ff; color: #2a4365; cursor: default; }
+  .route .rs.past { border-color: #9ae6b4; background: #f0fff4; color: #22543d; cursor: default; }
+  .route .ar { color: var(--mid); }
+  table.t { width: 100%; border-collapse: collapse; font-size: .82rem; }
+  table.t th { text-align: left; font-size: .7rem; text-transform: uppercase; letter-spacing: .4px; color: var(--gray); border-bottom: 2px solid var(--line); padding: 6px 8px; }
+  table.t td { border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: middle; }
+  table.t td.c, table.t th.c { text-align: center; }
+  .pat { border: 1px solid var(--line); padding: 10px; margin-bottom: 10px; }
+  .pat-h { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; font-size: .82rem; }
+  .pat-h b { font-size: .9rem; }
+  .pat svg { width: 100%; height: auto; display: block; background: #fbfaf7; }
+  .pats { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
+
+  /* ---------- toast ---------- */
+  #toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 300; align-items: center; }
+  .toast { background: var(--dark); color: #fff; padding: 10px 18px; font-weight: 600; box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+  .toast.error { background: var(--red); }
+  .toast.success { background: var(--green); }
+
+  /* ---------- szef: „do roboty” ---------- */
+  #boss { position: fixed; inset: 0; z-index: 400; background: rgba(26,32,44,.6); display: flex; align-items: center; justify-content: center; }
+  .boss-in { display: flex; align-items: center; gap: 22px; background: #fff; padding: 26px 30px; box-shadow: 0 20px 60px rgba(0,0,0,.4); animation: pop .35s cubic-bezier(.2,1.6,.4,1); max-width: 94vw; }
+  @keyframes pop { from { transform: scale(.6); opacity: 0; } }
+  .boss-face { width: 150px; height: 150px; border-radius: 50%; object-fit: cover; border: 5px solid var(--accent); flex: 0 0 auto; }
+  .bubble { position: relative; background: #fffaf0; border: 3px solid var(--dark); padding: 16px 20px; min-width: 280px; }
+  .bubble::before { content: ''; position: absolute; left: -17px; top: 34px; border: 14px solid transparent; border-right-color: var(--dark); border-left: 0; }
+  .bubble::after { content: ''; position: absolute; left: -11px; top: 37px; border: 11px solid transparent; border-right-color: #fffaf0; border-left: 0; }
+  .bubble .say { font-size: 2.1rem; font-weight: 900; letter-spacing: 1px; }
+  .bubble .what { margin: 6px 0 14px; font-size: 1rem; }
+  .bubble .what b { font-size: 1.15rem; }
+  .bubble .acts { display: flex; gap: 10px; }
+
+  /* ---------- stanowisko (operator) ---------- */
+  .op-wrap { max-width: 900px; margin: 0 auto; }
+  .op-top { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+  .op-top h2 { flex: 1; font-size: 1.4rem; }
+  .op-card { background: #fff; border: 1px solid var(--line); padding: 22px; display: flex; align-items: center; gap: 24px; }
+  .op-card .mico { width: 110px; height: 110px; }
+  .op-card .mico svg.ic { width: 70px; height: 70px; }
+  .op-card .mico .ring { border-width: 6px; }
+  .op-main { flex: 1; min-width: 0; }
+  .op-main .lbl { font-size: .75rem; font-weight: 800; color: var(--gray); text-transform: uppercase; letter-spacing: .6px; }
+  .op-main .big { font-size: 1.6rem; font-weight: 800; margin: 4px 0; }
+  .op-main .timer { font-size: 2rem; }
+  .bigbtn { border: 0; color: #fff; font-weight: 900; font-size: 1.4rem; padding: 18px 34px; cursor: pointer; display: inline-flex; align-items: center; gap: 12px; letter-spacing: 1px; }
+  .bigbtn.play { background: var(--green); }
+  .bigbtn.stop { background: var(--red); }
+  .bigbtn:disabled { background: var(--mid); cursor: default; }
+
+  /* ---------- hala ---------- */
+  #hall-svg { width: 100%; height: auto; display: block; user-select: none; touch-action: none; }
+  #hall-svg .hspin { animation: spin 1.4s linear infinite; transform-box: fill-box; transform-origin: center; }
+  #hall-svg .flowmv { animation: flow 1s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -.7; } }
+  #hall-svg .hblink { animation: blink 1.2s infinite; }
+  #hall-svg .hm:hover > rect:first-child { filter: drop-shadow(0 .1px .25px rgba(0,0,0,.35)); }
+
+  /* ---------- historia ---------- */
+  .chart { display: flex; align-items: flex-end; gap: 3px; height: 120px; background: #fff; border: 1px solid var(--line); padding: 10px 10px 0; margin-bottom: 14px; }
+  .chart .b { flex: 1; background: var(--accent); min-height: 2px; position: relative; cursor: pointer; opacity: .85; }
+  .chart .b:hover, .chart .b.on { opacity: 1; background: var(--accent2); }
+  .chart .b.we { background: #cbd5e0; }
+  .chart .b i { position: absolute; top: -16px; left: 50%; transform: translateX(-50%); font-style: normal; font-size: .62rem; color: var(--gray); }
+  .day { background: #fff; border: 1px solid var(--line); margin-bottom: 8px; }
+  .day-h { display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; }
+  .day-h b { min-width: 170px; }
+  .day-b { padding: 0 14px 12px; }
+
+  /* ---------- maszyny / ludzie ---------- */
+  .grid-m { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 14px; }
+  .mbox { background: #fff; border: 1px solid var(--line); padding: 16px; }
+  .mbox h3 { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .mbox .kv { grid-template-columns: 1fr 1fr; }
+  .log-e { font-size: .82rem; padding: 4px 0; border-bottom: 1px dashed var(--line); }
+  .log-e b { margin-right: 6px; }
+  .panel { background: #fff; border: 1px solid var(--line); padding: 16px; margin-bottom: 14px; }
+  .panel h3 { margin-bottom: 12px; }
+
+  @media (max-width: 760px) {
+    nav button { padding: 17px 8px 15px; font-size: .82rem; }
+    .hdr-clock, .logo small { display: none; }
+    .row2, .row3 { grid-template-columns: 1fr; }
+    .op-card { flex-direction: column; text-align: center; }
+    .boss-in { flex-direction: column; }
+    .bubble::before, .bubble::after { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header id="hdr" class="hidden">
+  <div class="logo" onclick="go(defaultView())"><span class="k">K</span>KUNA</div>
+  <span id="test-badge" class="test-badge hidden">PIASKOWNICA</span>
+  <nav id="nav"></nav>
+  <div class="grow"></div>
+  <span class="hdr-clock" id="clock"></span>
+  <button class="btn-hdr" id="btn-index" onclick="goIndex()" title="Przejdź do INDEX (to samo konto)">↗ INDEX</button>
+  <span class="av" id="me" onclick="userMenu(event)"></span>
+</header>
+
+<main id="main"></main>
+
+<div id="screen-login" class="hidden">
+  <form class="login-box" onsubmit="doLogin(event)">
+    <h1><span class="k">K</span>KUNA</h1>
+    <p>Organizacja produkcji · te same konta co w INDEX</p>
+    <div class="login-team" id="login-team"></div>
+    <div class="fld"><label>Login</label><input id="login-user" autocomplete="username" autocapitalize="off"></div>
+    <div class="fld"><label>Hasło</label><input id="login-pass" type="password" autocomplete="current-password"></div>
+    <div class="login-err" id="login-err"></div>
+    <button class="btn btn-solid" id="login-btn" style="width:100%;padding:10px">Zaloguj</button>
+  </form>
+</div>
+
+<div id="toasts"></div>
+
+<script>
+'use strict';
+// =====================================================================
+//  KUNA — organizacja produkcji (POL-SERVICE Expo)
+//  Konta: te same co w INDEX (kolekcja index_users, pole `kuna`)
+//  Baza: projekt Firebase archiwum-x-3d094, kolekcje kuna_*
+//  Komputery przy maszynach: agent Windows (folder agent/) — zgłasza „komputer włączony”,
+//  wykrywa nowe pliki z rozkrojem i pokazuje okienko Play/Stop z szefem.
+// =====================================================================
+
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyB5qDeta9NuJX0Ixy3NTK1UttjAdatpw5o",
+  authDomain: "archiwum-x-3d094.firebaseapp.com",
+  projectId: "archiwum-x-3d094",
+  storageBucket: "archiwum-x-3d094.firebasestorage.app",
+  messagingSenderId: "773383997184",
+  appId: "1:773383997184:web:c29e4ab46c26a9bf78d5e5"
+};
+const QS = new URLSearchParams(location.search);
+const TEST = QS.has('test');                       // piaskownica: kolekcje zztest_kuna_*
+const P = TEST ? 'zztest_kuna_' : 'kuna_';
+const C_JOBS = P + 'jobs', C_ST = P + 'stations';
+const C_USERS = 'index_users';                     // wspólne z INDEX
+const INDEX_URL = '../index/' + (TEST ? '?test' : '');
+const ONLINE_MS = 90000;                           // agent melduje się co 30 s
+const AGENT_VER_MIN = 1;
+
+// konta „na sztywno” — jak w INDEX (hasze haseł z INDEX)
+const SEED_USERS = [
+  { id: 'kg', login: 'KG', name: 'Krzysztof', company: 'POL-SERVICE Expo', admin: true, color: '#38a169',
+    passHash: 'a7f92b0888667e855055b8f88e2b1b63ea5aac30d5cabac6ed1711926a100575' },
+  { id: 'dm', login: 'DM', name: 'Dima', company: 'POL-SERVICE Expo', admin: true, color: '#3182ce',
+    passHash: '569a11f08559908735f8b8a9ab0fb04e9eeafde4dc1307af1813de954888f146' },
+  { id: 'gesuto', login: 'Gesuto', name: 'Gesuto', company: 'Podgląd', viewer: true, color: '#718096' },
+];
+const FIXED_ADMINS = ['kg', 'dm'], FIXED_VIEWERS = ['gesuto'];
+if (TEST) SEED_USERS.push({ id: 'test', login: 'TEST', name: 'Test Kuna', company: 'Piaskownica', admin: true, color: '#805ad5',
+  passHash: '788a3228c7f6cb847835864e4f676a409e7a7765b71aa876830c68771dda9ca6', kuna: { on: true, boss: true, role: 'boss' } });
+const USER_COLORS = ['#38a169','#3182ce','#e53e3e','#d69e2e','#805ad5','#dd6b20','#319795','#d53f8c','#2b6cb0','#975a16'];
+
+const ROLES = [
+  ['boss', 'Kierownik'], ['cad', 'Rysownik CAD'], ['panel', 'Panelówka'], ['cnc', 'CNC'], ['lak', 'Lakiernik'],
+];
+const KINDS = { cad: 'Rysownik CAD', panel: 'Panelówka', cnc: 'CNC', lak: 'Lakiernia' };
+const DEFAULT_STATIONS = [
+  { id: 'cad', kind: 'cad', name: 'Rysownik CAD', order: 1 },
+  { id: 'panel', kind: 'panel', name: 'Panelówka', order: 2 },
+  { id: 'cnc', kind: 'cnc', name: 'CNC', order: 3 },
+  { id: 'lak', kind: 'lak', name: 'Lakiernia', order: 4 },
+];
+
+// ---------------------------------------------------------------- stan
+const S = { me: null, users: [], stations: [], jobs: [], doneToday: [], view: '', myStation: '', dragging: null, hist: null, seen: new Set(),
+  hall: { w: 40, h: 20, objects: [] }, hallEdit: false, hallSel: null, hallDrag: false };
+let db;
+
+// ---------------------------------------------------------------- drobiazgi
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const nowIso = () => new Date().toISOString();
+const dayStart = (d = new Date()) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+const todayIso = () => dayStart().toISOString();
+const fmtTime = iso => iso ? new Date(iso).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' }) : '';
+const fmtDate = iso => iso ? new Date(iso).toLocaleDateString('pl-PL', { day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+const fmtDay = d => d.toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' });
+const pad = n => String(n).padStart(2, '0');
+const clockOf = ms => { const s = Math.max(0, Math.floor(ms / 1000)); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`; };
+const durTxt = ms => { const m = Math.round(Math.max(0, ms) / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${pad(m % 60)} min`; };
+const ago = iso => { if (!iso) return 'nigdy'; const d = new Date(iso); return dayStart(d).getTime() === dayStart().getTime() ? 'dziś ' + fmtTime(iso) : fmtDate(iso) + ' ' + fmtTime(iso); };
+function toast(msg, kind = '', ms = 2800) {
+  const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; $('toasts').appendChild(t);
+  setTimeout(() => t.remove(), ms); return t;
+}
+async function sha256(s) {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+const passHashOf = (login, pass) => sha256('INDEX|' + login.trim().toLowerCase() + '|' + pass);
+
+// ---------------------------------------------------------------- konta i uprawnienia
+function mergeUsers(rows) {
+  const map = {};
+  SEED_USERS.forEach(u => map[u.id] = { ...u });
+  rows.forEach(u => {
+    const id = u.id; map[id] = { ...(map[id] || {}), ...u, id };
+    if (FIXED_ADMINS.includes(id)) map[id].admin = true;
+    if (FIXED_VIEWERS.includes(id)) { map[id].viewer = true; map[id].admin = false; }
+    const seed = SEED_USERS.find(s => s.id === id); if (seed && seed.passHash && !u.passHash) map[id].passHash = seed.passHash;
+  });
+  return Object.values(map).sort((a, b) => (a.name || a.login).localeCompare(b.name || b.login, 'pl'));
+}
+const userById = id => S.users.find(u => u.id === id);
+const kunaOf = u => (u && u.kuna) || {};
+const hasKuna = u => !!u && !u.viewer && (u.admin || !!kunaOf(u).on);
+const isAdmin = () => !!(S.me && S.me.admin);
+const isBoss = () => !!S.me && (S.me.admin || !!kunaOf(S.me).boss || kunaOf(S.me).role === 'boss');
+const roleOf = u => kunaOf(u).role || (u && u.admin ? 'boss' : '');
+const roleName = r => (ROLES.find(x => x[0] === r) || [0, '—'])[1];
+const avatarHtml = (u, cls = '') => {
+  if (!u) return `<span class="av ${cls}" style="background:#a0aec0">?</span>`;
+  const img = u.avatar ? `<img src="${esc(String(u.avatar).replace('/upload/', '/upload/c_fill,w_128,h_128,g_face/'))}" alt="">` : esc((u.login || '?').slice(0, 3));
+  return `<span class="av ${cls}" style="background:${esc(u.color || '#718096')}" title="${esc(u.name || u.login)}">${img}</span>`;
+};
+const userName = u => u ? (u.name || u.login) : '—';
+// wykonawca z pliku (np. YARO) → konto z takim aliasem
+const userByAlias = a => a ? S.users.find(u => (kunaOf(u).alias || '').trim().toUpperCase() === String(a).trim().toUpperCase()) : null;
+
+// ---------------------------------------------------------------- stanowiska
+const stationById = id => S.stations.find(s => s.id === id);
+const stationsSorted = () => [...S.stations].sort((a, b) => (a.order || 0) - (b.order || 0));
+const isOnline = st => !!st && !!st.seenAt && Date.now() - Date.parse(st.seenAt) < ONLINE_MS;
+const canOperate = st => !!S.me && !!st && (isBoss() || roleOf(S.me) === st.kind);
+function svcState(st) {
+  const n = st && st.service && st.service.next; if (!n) return '';
+  const days = (Date.parse(n) - dayStart().getTime()) / 86400000;
+  return days < 0 ? 'late' : days <= 14 ? 'warn' : 'ok';
+}
+function machineIcon(kind) {
+  if (kind === 'panel') { // tarcza piły
+    let d = ''; const N = 22;
+    for (let i = 0; i < N; i++) {
+      const a0 = i / N * Math.PI * 2, a1 = (i + .55) / N * Math.PI * 2, a2 = (i + 1) / N * Math.PI * 2;
+      const p = (r, a) => `${(24 + r * Math.cos(a)).toFixed(2)},${(24 + r * Math.sin(a)).toFixed(2)}`;
+      d += (i ? 'L' : 'M') + p(18.5, a0) + 'L' + p(23, a1) + 'L' + p(18.5, a2);
+    }
+    return `<svg class="ic" viewBox="0 0 48 48"><path d="${d}Z" fill="#a0aec0" stroke="#4a5568" stroke-width="1"/><circle cx="24" cy="24" r="12" fill="#cbd5e0" stroke="#4a5568"/><circle cx="24" cy="24" r="4" fill="#fff" stroke="#4a5568"/><path d="M24 12v4M36 24h-4M24 36v-4M12 24h4" stroke="#4a5568" stroke-width="1.4"/></svg>`;
+  }
+  if (kind === 'cnc') return `<svg class="ic" viewBox="0 0 48 48"><rect x="13" y="3" width="22" height="16" fill="#cbd5e0" stroke="#4a5568" stroke-width="1.4"/><rect x="18" y="19" width="12" height="6" fill="#a0aec0" stroke="#4a5568" stroke-width="1.4"/><path d="M22 25h4v12l-2 4-2-4z" fill="#718096" stroke="#2d3748" stroke-width="1.2"/><path d="M22 29l4-2M22 33l4-2" stroke="#e2e8f0" stroke-width="1.2"/><path d="M4 44h40" stroke="#4a5568" stroke-width="2.4"/><rect x="10" y="41" width="28" height="3" fill="#dd6b20" opacity=".7"/></svg>`;
+  if (kind === 'lak') return `<svg class="ic" viewBox="0 0 48 48"><path d="M8 14h20v8H8z" fill="#cbd5e0" stroke="#4a5568" stroke-width="1.4"/><path d="M28 16h6v4h-6z" fill="#a0aec0" stroke="#4a5568" stroke-width="1.2"/><path d="M14 22h7l2 18h-8z" fill="#a0aec0" stroke="#4a5568" stroke-width="1.4"/><path d="M12 14V6h10v8" fill="#e2e8f0" stroke="#4a5568" stroke-width="1.4"/><circle cx="39" cy="14" r="1.8" fill="#dd6b20"/><circle cx="42" cy="19" r="1.6" fill="#dd6b20"/><circle cx="39" cy="23" r="1.3" fill="#dd6b20"/><circle cx="44" cy="25" r="1.1" fill="#dd6b20"/></svg>`;
+  return `<svg class="ic" viewBox="0 0 48 48"><rect x="4" y="6" width="40" height="27" fill="#e2e8f0" stroke="#4a5568" stroke-width="1.6"/><path d="M10 27l9-12 7 8 4-5 8 9" fill="none" stroke="#3182ce" stroke-width="1.8"/><path d="M19 33l-3 8h16l-3-8" fill="#cbd5e0" stroke="#4a5568" stroke-width="1.4"/><path d="M12 41h24" stroke="#4a5568" stroke-width="2"/></svg>`;
+}
+
+// ---------------------------------------------------------------- pliki z panelówki (rozkrój)
+// .txt: nagłówek PR_* + PR_TAGLI = drzewo cięć „poziom, wymiar, etykieta”
+//   poziom 0 = pasy wzdłuż PR_DIMX, 1 = kawałki w pasie (wzdłuż PR_DIMY), 2 = znów wzdłuż X…; etykieta = element
+// .txt_dat: elementy (id;…;[5] termin;[9] opis;[21] poz.;[25] dł.;[26] szer.;[34] ilość;[35] materiał;[46] okleina TNNN)
+function parsePattern(txt) {
+  const h = {}, cuts = []; let inCuts = false;
+  for (const raw of String(txt || '').split(/\r?\n/)) {
+    const ln = raw.trim(); if (!ln) continue;
+    const kv = ln.match(/^(P[A-Z]_\w+)\s*=\s*(.*)$/);
+    if (kv) { h[kv[1]] = kv[2].trim(); inCuts = kv[1] === 'PR_TAGLI'; continue; }
+    if (!inCuts) continue;
+    const m = ln.match(/^(\d+)\s*,\s*([\d.]+)\s*(?:,\s*(.*?))?\s*;?\s*$/);
+    if (m) cuts.push({ lv: +m[1], v: +m[2], lab: (m[3] || '').replace(/;$/, '').trim() });
+  }
+  const num = k => parseFloat(h[k]) || 0;
+  const root = { lv: -1, ch: [] }, st = [root];
+  for (const c of cuts) { const n = { ...c, ch: [] }; while (st.length > 1 && st[st.length - 1].lv >= c.lv) st.pop(); st[st.length - 1].ch.push(n); st.push(n); }
+  let leaves = 0; const walk = n => n.ch.forEach(c => { if (c.lab && !c.ch.length) leaves++; walk(c); }); walk(root);
+  return { h, root, dimx: num('PR_DIMX'), dimy: num('PR_DIMY'), rifx: num('PR_RIFX'), rify: num('PR_RIFY'), thick: num('PR_SPESS'),
+    n: Math.max(1, parseInt(h.PR_NPANN) || 1), mater: h.PR_MATER || '', comm: h.PR_COMM || '', nord: h.PR_NORD || '', name: h.PR_NOME || '', parts: leaves };
+}
+function parseDat(txt) {
+  const m = {};
+  for (const ln of String(txt || '').split(/\r?\n/)) {
+    const c = ln.split(';'); if (c.length < 36 || !c[0].trim()) continue;
+    m[c[0].trim()] = { id: c[0].trim(), due: c[5] || '', client: c[9] || '', pos: c[21] || '', L: +c[25] || 0, W: +c[26] || 0, qty: +c[34] || 0, mat: c[35] || '', edges: c[46] || '' };
+  }
+  return m;
+}
+const nordNo = n => String(n || '').split('\\')[0];   // „2025.12.0233\BIALA LAM. YARO” → numer zlecenia
+const execOf = (mater, folder) => { const w = String(mater || folder || '').trim().split(/\s+/); return w.length > 1 ? w[w.length - 1].toUpperCase() : ''; };
+// podsumowanie zlecenia z plików [{name, folder, txt, dat}]
+function summarize(files) {
+  let sheets = 0, parts = 0, thick = 0, due = '', first = null;
+  files.forEach(f => {
+    const p = parsePattern(f.txt); first = first || p;
+    sheets += p.n; parts += p.parts * p.n; thick = thick || p.thick;
+    Object.values(parseDat(f.dat)).forEach(d => { if (/^\d{4}-\d\d-\d\d$/.test(d.due) && (!due || d.due < due)) due = d.due; });
+  });
+  const p = first || {};
+  const nord = p.nord || '';
+  return { nord, mater: p.mater || '', comm: p.comm || '', exec: execOf(p.mater, files[0] && files[0].folder), sheets, parts, thick, due,
+    title: nord ? nord.split('\\')[0] : (p.name || (files[0] ? files[0].name.replace(/\.txt$/i, '') : 'Zlecenie')) };
+}
+function patternSvg(p, dat) {
+  const K = 4.4, rects = [];
+  const walk = (node, x, y, w, h) => {
+    let cur = 0;
+    for (const c of node.ch) {
+      const r = c.lv % 2 === 0 ? { x: x + cur, y, w: c.v, h } : { x, y: y + cur, w, h: c.v };
+      cur += c.v + K;
+      if (c.ch.length) walk(c, r.x, r.y, r.w, r.h);
+      else rects.push({ ...r, lab: c.lab });
+    }
+  };
+  walk(p.root, p.rifx, p.rify, p.dimx - p.rifx, p.dimy - p.rify);
+  const tr = p.dimy > p.dimx; // dłuższy bok poziomo
+  const W = tr ? p.dimy : p.dimx, H = tr ? p.dimx : p.dimy;
+  const colors = {}; let ci = 0; const PAL = ['#fbd38d','#9ae6b4','#90cdf4','#fbb6ce','#d6bcfa','#feb2b2','#81e6d9','#faf089','#c3dafe','#f6ad55'];
+  let out = `<svg viewBox="-10 -10 ${W + 20} ${H + 20}" xmlns="http://www.w3.org/2000/svg"><rect x="0" y="0" width="${W}" height="${H}" fill="#f1ece1" stroke="#4a5568" stroke-width="4"/>`;
+  rects.forEach(r0 => {
+    const r = tr ? { x: r0.y, y: r0.x, w: r0.h, h: r0.w } : r0;
+    if (!r0.lab) { out += `<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="#e2dccd" stroke="#b7ae98" stroke-width="2"/>`; return; }
+    const d = dat[r0.lab];
+    const col = colors[r0.lab] || (colors[r0.lab] = PAL[ci++ % PAL.length]);
+    const fs = Math.max(24, Math.min(70, Math.min(r.w, r.h) / 3.2));
+    const tag = d && d.pos ? d.pos : r0.lab.length <= 4 ? r0.lab : '';
+    const dims = d && d.L ? `${d.L}×${d.W}` : `${Math.round(r0.w)}×${Math.round(r0.h)}`;
+    out += `<g><title>${esc(r0.lab)} — ${dims} mm${d ? ' · poz. ' + esc(d.pos) + ' · okleina ' + esc(d.edges.slice(0, 4)) : ''}</title><rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" fill="${col}" stroke="#2d3748" stroke-width="2.5"/>`;
+    if (r.w > fs * 2.4 && r.h > fs * 1.2) out += `<text x="${r.x + r.w / 2}" y="${r.y + r.h / 2 + fs * .35 - (tag && r.h > fs * 2.6 ? fs * .55 : 0)}" font-size="${fs}" text-anchor="middle" font-family="Segoe UI,Arial" fill="#1a202c">${dims}</text>`;
+    if (tag && r.w > fs * 1.2 && r.h > fs * 2.6) out += `<text x="${r.x + r.w / 2}" y="${r.y + r.h / 2 + fs * 1.05}" font-size="${fs * .8}" text-anchor="middle" font-weight="700" font-family="Segoe UI,Arial" fill="#4a5568">${esc(tag)}</text>`;
+    out += '</g>';
+  });
+  return out + '</svg>';
+}
+
+// ---------------------------------------------------------------- zlecenia: operacje (to samo robi agent)
+const jobsAt = (st, status) => S.jobs.filter(j => j.active && j.station === st && j.status === status).sort((a, b) => (a.order || 0) - (b.order || 0));
+const runningAt = st => jobsAt(st, 'run')[0] || null;
+const routeOf = j => (j.route && j.route.length ? j.route : [j.station]);
+async function upd(id, o) { await db.collection(C_JOBS).doc(id).update(o); }
+async function startJob(j, opId) {
+  const st = j.station;
+  if (runningAt(st)) return toast('Na tej maszynie trwa już inne zlecenie — najpierw Stop', 'error', 4000);
+  await upd(j.id, { status: 'run', startedAt: nowIso(), operator: opId || S.me.id, ann: st });
+}
+async function stopJob(j) {
+  const now = nowIso();
+  const steps = [...(j.steps || []), { st: j.station, op: j.operator || '', start: j.startedAt || now, end: now }];
+  const route = routeOf(j), i = route.indexOf(j.station);
+  if (i >= 0 && i < route.length - 1) await upd(j.id, { station: route[i + 1], status: 'new', startedAt: '', operator: '', steps, order: Date.now(), ann: '' });
+  else await upd(j.id, { status: 'done', active: false, doneAt: now, steps });
+}
+async function backToQueue(j) { await upd(j.id, { status: 'new', startedAt: '', operator: '' }); }
+async function finishNow(j) {
+  const now = nowIso();
+  const steps = j.status === 'run' ? [...(j.steps || []), { st: j.station, op: j.operator || '', start: j.startedAt || now, end: now }] : (j.steps || []);
+  await upd(j.id, { status: 'done', active: false, doneAt: now, steps });
+}
+async function createJob(station, data) {
+  const ref = db.collection(C_JOBS).doc();
+  const o = { station, route: [station], status: 'new', active: true, order: Date.now(), createdAt: nowIso(), by: S.me.id, steps: [], ann: '',
+    title: 'Zlecenie', nord: '', mater: '', comm: '', exec: '', sheets: 0, parts: 0, thick: 0, due: '', files: [], note: '', ...data };
+  await ref.set(o); return ref.id;
+}
+
+// ---------------------------------------------------------------- start
+firebase.initializeApp(FIREBASE_CONFIG);
+db = firebase.firestore();
+try { db.enablePersistence({ synchronizeTabs: true }).catch(() => {}); } catch (e) {}
+
+window.addEventListener('DOMContentLoaded', async () => {
+  if (TEST) $('test-badge').classList.remove('hidden');
+  try { S.users = mergeUsers((await db.collection(C_USERS).get()).docs.map(d => ({ id: d.id, ...d.data() }))); }
+  catch (e) { S.users = mergeUsers([]); toast('Brak połączenia z bazą: ' + e.message, 'error', 6000); }
+  db.collection(C_USERS).onSnapshot(s => {
+    S.users = mergeUsers(s.docs.map(d => ({ id: d.id, ...d.data() })));
+    if (S.me) { const me = userById(S.me.id); if (me) S.me = me; renderMe(); render(); } else renderLoginTeam();
+  });
+  // wspólna sesja z INDEX (ta sama domena → ten sam localStorage)
+  try {
+    const sess = JSON.parse(localStorage.getItem('INDEX_SESSION') || 'null');
+    const u = sess && userById(sess.id);
+    if (u && u.passHash && u.passHash === sess.h && hasKuna(u)) return enterApp(u);
+  } catch (e) {}
+  showLogin();
+});
+
+function showLogin() { $('screen-login').classList.remove('hidden'); renderLoginTeam(); setTimeout(() => $('login-user').focus(), 50); }
+function renderLoginTeam() {
+  const team = S.users.filter(hasKuna);
+  const cur = $('login-user').value.trim().toLowerCase();
+  $('login-team').innerHTML = team.map(u => `<button type="button" class="la ${findLoginUser(cur) === u ? 'on' : ''}" onclick="pickLogin('${esc(u.id)}')">${avatarHtml(u)}<span>${esc(userName(u))}</span></button>`).join('');
+}
+const findLoginUser = s => S.users.find(x => x.id === s || (x.login || '').toLowerCase() === s || (x.name || '').toLowerCase() === s);
+function pickLogin(id) { const u = userById(id); if (!u) return; $('login-user').value = u.login; $('login-err').textContent = ''; renderLoginTeam(); $('login-pass').focus(); }
+async function doLogin(ev) {
+  ev.preventDefault();
+  const login = $('login-user').value.trim(), pass = $('login-pass').value, err = $('login-err');
+  err.textContent = '';
+  const u = login ? findLoginUser(login.toLowerCase()) : null;
+  if (!login || !pass) { err.textContent = login ? 'Podaj hasło' : 'Wybierz osobę albo wpisz login'; return; }
+  if (!u || !u.passHash) { err.textContent = 'Nieprawidłowy login lub hasło'; return; }
+  const h = await passHashOf(u.id, pass);
+  if (h !== u.passHash) { err.textContent = 'Nieprawidłowy login lub hasło'; return; }
+  if (!hasKuna(u)) { err.textContent = 'To konto nie ma dostępu do Kuna — kierownik może je włączyć w INDEX (⚙ Funkcje) albo tutaj w zakładce Ludzie'; return; }
+  try { localStorage.setItem('INDEX_SESSION', JSON.stringify({ id: u.id, h })); } catch (e) {}
+  $('login-pass').value = '';
+  enterApp(u);
+}
+function logout() { try { localStorage.removeItem('INDEX_SESSION'); } catch (e) {} location.href = location.pathname + (TEST ? '?test' : ''); }
+function goIndex() { location.href = INDEX_URL; }
+
+function enterApp(u) {
+  S.me = u;
+  $('screen-login').classList.add('hidden'); $('hdr').classList.remove('hidden');
+  renderMe();
+  S.myStation = localStorage.getItem('KUNA_STATION') || '';
+  db.collection(C_ST).onSnapshot(s => {
+    S.stations = s.docs.map(d => ({ id: d.id, ...d.data() }));
+    if (isBoss()) ensureStations();
+    render();
+  });
+  db.collection(C_JOBS).where('active', '==', true).onSnapshot(s => { S.jobs = s.docs.map(d => ({ id: d.id, ...d.data() })); checkBoss(); render(); },
+    e => toast('Błąd bazy: ' + e.message, 'error', 6000));
+  db.collection(P + 'settings').doc('hall').onSnapshot(d => { if (d.exists) S.hall = { w: 40, h: 20, objects: [], ...d.data() }; if (!S.hallDrag) render(); });
+  subToday();
+  go(QS.get('v') || defaultView());
+  setInterval(tick, 1000);
+  setInterval(() => { if (!S.dragging) render(); }, 20000); // „komputer włączony” wygasa sam
+}
+let todayUnsub = null, todayKey = '';
+function subToday() {
+  const k = todayIso(); if (k === todayKey) return; todayKey = k;
+  if (todayUnsub) todayUnsub();
+  todayUnsub = db.collection(C_JOBS).where('doneAt', '>=', k).onSnapshot(s => { S.doneToday = s.docs.map(d => ({ id: d.id, ...d.data() })); render(); });
+}
+let ensured = false;
+async function ensureStations() {
+  if (ensured) return; ensured = true;
+  for (const d of DEFAULT_STATIONS) if (!stationById(d.id)) await db.collection(C_ST).doc(d.id).set({ ...d, service: {} }, { merge: true });
+}
+function renderMe() { const me = $('me'); me.outerHTML = avatarHtml(S.me).replace('class="av ', 'id="me" onclick="userMenu(event)" class="av '); }
+function userMenu(ev) {
+  ev.stopPropagation();
+  const old = document.querySelector('.umenu'); if (old) { old.remove(); return; }
+  const m = document.createElement('div'); m.className = 'umenu';
+  m.style.cssText = 'position:fixed;right:12px;top:58px;background:#fff;border:1px solid var(--line);box-shadow:0 6px 24px rgba(0,0,0,.15);z-index:200;min-width:220px';
+  m.innerHTML = `<div style="padding:12px 14px;border-bottom:1px solid var(--line)"><b>${esc(userName(S.me))}</b><div class="tiny muted">${esc(roleName(roleOf(S.me)))}${isAdmin() ? ' · administrator' : ''}${isBoss() && !isAdmin() ? ' · kierownik' : ''}</div></div>
+    <div class="mi" onclick="goIndex()">↗ Przejdź do INDEX</div><div class="mi" onclick="logout()">⎋ Wyloguj</div>`;
+  m.querySelectorAll('.mi').forEach(x => x.style.cssText = 'padding:10px 14px;cursor:pointer;font-weight:600');
+  document.body.appendChild(m);
+  setTimeout(() => document.addEventListener('click', () => m.remove(), { once: true }), 0);
+}
+
+// ---------------------------------------------------------------- widoki
+const VIEWS = () => {
+  const v = [];
+  if (['panel', 'cnc', 'lak'].includes(roleOf(S.me)) || (isBoss() && S.myStation)) v.push(['op', 'Moje stanowisko']);
+  v.push(['board', 'Przepływ'], ['hall', 'Hala'], ['hist', 'Historia'], ['mach', 'Maszyny']);
+  if (isBoss()) v.push(['people', 'Ludzie']);
+  return v;
+};
+const defaultView = () => ['panel', 'cnc', 'lak'].includes(roleOf(S.me)) ? 'op' : 'board';
+function go(v) {
+  if (!VIEWS().some(x => x[0] === v)) v = 'board';
+  S.view = v; if (v === 'hist') S.hist = null;
+  render();
+}
+let rq = 0;
+function render() { if (rq) return; rq = requestAnimationFrame(() => { rq = 0; renderNow(); }); }
+function renderNow() {
+  if (!S.me) return;
+  subToday();
+  $('nav').innerHTML = VIEWS().map(([k, n]) => `<button class="${S.view === k ? 'on' : ''}" onclick="go('${k}')">${n}</button>`).join('');
+  if (S.dragging || S.hallDrag) return;
+  const m = $('main'), y = m.scrollTop;
+  if (S.view === 'board') m.innerHTML = boardHtml();
+  else if (S.view === 'op') m.innerHTML = opHtml();
+  else if (S.view === 'hall') { const tipOn = $('hall-tip') && !$('hall-tip').classList.contains('hidden'); m.innerHTML = hallHtml(); wireHall(); if (tipOn) $('hall-tip').classList.add('hidden'); }
+  else if (S.view === 'hist') { if (!S.hist) { m.innerHTML = '<div class="view muted">Wczytywanie historii…</div>'; loadHist(); } else m.innerHTML = histHtml(); }
+  else if (S.view === 'mach') m.innerHTML = machHtml();
+  else if (S.view === 'people') { if (!document.querySelector('.people-edit:focus-within')) m.innerHTML = peopleHtml(); }
+  m.scrollTop = y;
+  if (S.view === 'board') wireBoard();
+  tick();
+}
+function tick() {
+  const d = new Date();
+  $('clock').textContent = d.toLocaleDateString('pl-PL', { weekday: 'short', day: 'numeric', month: 'short' }) + ' · ' + d.toLocaleTimeString('pl-PL');
+  document.querySelectorAll('[data-since]').forEach(e => e.textContent = clockOf(Date.now() - Date.parse(e.dataset.since)));
+}
+
+// ---------------------------------------------------------------- PRZEPŁYW (panel kierownika)
+function stepsToday() {
+  const t0 = todayIso(), out = [];
+  const seen = new Set();
+  [...S.jobs, ...S.doneToday].forEach(j => { if (seen.has(j.id)) return; seen.add(j.id); (j.steps || []).forEach(s => { if (s.end >= t0) out.push({ ...s, job: j }); }); });
+  return out;
+}
+function boardHtml() {
+  const sts = stationsSorted();
+  if (!sts.length) return `<div class="view muted">Brak maszyn — ${isBoss() ? 'tworzę domyślne…' : 'kierownik musi zalogować się pierwszy raz.'}</div>`;
+  const steps = stepsToday();
+  const done = S.doneToday.filter(j => j.status === 'done').sort((a, b) => b.doneAt.localeCompare(a.doneAt));
+  const running = S.jobs.filter(j => j.status === 'run').length, queued = S.jobs.filter(j => j.status === 'new').length;
+  const onl = sts.filter(isOnline).length;
+  const durs = done.map(j => (j.steps || []).reduce((a, s) => a + (Date.parse(s.end) - Date.parse(s.start)), 0)).filter(x => x > 0);
+  const t0 = todayIso();
+  const sentToday = [...S.jobs, ...S.doneToday].filter((j, i, a) => a.findIndex(x => x.id === j.id) === i && j.createdAt >= t0);
+  let h = `<div class="view"><div class="sumbar">
+    <div class="sum hl"><b>${done.length}</b><span>dziś wyszło zleceń</span></div>
+    <div class="sum"><b>${running}</b><span>w toku</span></div>
+    <div class="sum"><b>${queued}</b><span>w kolejce</span></div>
+    <div class="sum"><b>${sentToday.length}</b><span>nowych dziś</span></div>
+    <div class="sum"><b>${durs.length ? durTxt(durs.reduce((a, b) => a + b, 0) / durs.length) : '—'}</b><span>śr. czas pracy</span></div>
+    <div class="sum"><b>${onl}/${sts.length}</b><span>komputery włączone</span></div>
+  </div><div class="board">`;
+  sts.forEach(st => {
+    const run = runningAt(st.id), queue = jobsAt(st.id, 'new');
+    const doneHere = steps.filter(s => s.st === st.id).length;
+    h += `<div class="col ${sts[0].kind === 'cad' && st === sts[1] ? 'from-cad' : ''}" data-col="${esc(st.id)}">${machineCard(st, run, queue.length, doneHere)}`;
+    if (st.kind === 'cad') {
+      const to = sts.filter(receivesFiles).map(s => esc(s.name)).join(' i ');
+      if (to) h += `<div class="tiny muted" style="margin:8px 2px 0">wysyła pliki do: <b>${to}</b></div>`;
+      const mine = sentToday.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      h += `<div class="qhead"><span>Wysłane dziś</span><span>${mine.length}</span></div><div class="qlist">${mine.length ? mine.slice(0, 12).map(j => jobCard(j, { sent: true })).join('') : '<div class="qempty">nic jeszcze dziś</div>'}</div>`;
+    } else {
+      if (run) h += `<div class="qhead"><span>W toku</span></div><div class="qlist">${jobCard(run, { run: true })}</div>`;
+      h += `<div class="qhead"><span>Kolejka</span><span>${queue.length}${isBoss() ? ` <button class="btn btn-sm" style="margin-left:6px" onclick="addJobDialog('${esc(st.id)}')" title="Dodaj zadanie ręcznie">＋</button>` : ''}</span></div>
+        <div class="qlist" data-q="${esc(st.id)}">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1 })).join('') : '<div class="qempty">brak zleceń</div>'}</div>`;
+      if (st.kind === 'panel' && (isBoss() || roleOf(S.me) === 'cad')) h += `<div class="dropzone" data-dropfiles="${esc(st.id)}">Upuść tu pliki rozkroju (.txt + .txt_dat), żeby wysłać ręcznie</div>`;
+    }
+    h += '</div>';
+  });
+  h += `<div class="col"><div class="mcard on" style="cursor:default;border-top-color:var(--green)"><div class="mc-h"><span class="dot on"></span><h3>Gotowe dziś</h3></div>
+      <div class="mc-body"><div style="font-size:3rem;font-weight:900;color:var(--green);line-height:1">${done.length}</div><div class="mc-idle">${done.length === 1 ? 'zlecenie' : 'zleceń'} wyszło<br>z produkcji</div></div></div>
+    <div class="qhead"><span>Ostatnie</span></div><div class="qlist">${done.length ? done.map(j => jobCard(j, { done: true })).join('') : '<div class="qempty">jeszcze nic</div>'}</div></div>`;
+  return h + '</div></div>';
+}
+function machineCard(st, run, qn, doneN) {
+  const on = isOnline(st), op = run && userById(run.operator), sv = svcState(st);
+  const svc = sv ? `<span class="svc ${sv}" title="${sv === 'late' ? 'Przegląd po terminie!' : sv === 'warn' ? 'Zbliża się przegląd' : 'Przegląd'}: ${esc(fmtDate(st.service.next))}">🔧</span>` : '';
+  const body = st.kind === 'cad'
+    ? `<div class="mc-idle">${on ? 'Komputer rysownika pracuje' : 'Komputer rysownika wyłączony'}</div>`
+    : run ? `<div class="mc-run"><div class="mc-op">${avatarHtml(op, 'lg')}<span class="nm">${esc(userName(op))}</span></div>
+             <div class="timer" data-since="${esc(run.startedAt)}"></div><div class="mc-job">${esc(run.title)}${run.exec ? ' · ' + esc(run.exec) : ''}</div></div>`
+          : `<div class="mc-idle">${qn ? `<b style="color:var(--accent2)">czeka na Play</b><br>${qn} w kolejce` : 'wolne — brak zleceń'}</div>`;
+  return `<div class="mcard ${on ? 'on' : 'off'} ${run ? 'busy' : ''}" onclick="machineDialog('${esc(st.id)}')" title="Kliknij: informacje o maszynie">
+    <div class="mc-h"><span class="dot ${on ? 'on' : ''}"></span><h3>${esc(st.name)}</h3>${svc}</div>
+    <div class="pc-state">${on ? 'komputer włączony' : st.seenAt ? 'komputer wyłączony · ' + ago(st.seenAt) : 'agent nie zainstalowany'}</div>
+    <div class="mc-body"><div class="mico ${st.kind === 'panel' ? 'saw' : ''}"><span class="ring"></span>${machineIcon(st.kind)}</div>${body}</div>
+    ${st.kind === 'cad' ? '' : `<div class="mc-f"><span>kolejka <b>${qn}</b></span><span>·</span><span>dziś zrobione <b>${doneN}</b></span></div>`}</div>`;
+}
+function dueHtml(due) {
+  if (!due) return '';
+  const days = (Date.parse(due) - dayStart().getTime()) / 86400000;
+  return `<span class="${days <= 1 ? 'due-soon' : ''}" title="termin">⏰ ${esc(due.slice(8, 10) + '.' + due.slice(5, 7))}</span>`;
+}
+function jobCard(j, o = {}) {
+  const ex = userByAlias(j.exec);
+  const cls = o.run ? 'run' : o.done ? 'done' : o.n === 1 ? 'next' : '';
+  const drag = isBoss() && o.n ? 'draggable="true"' : '';
+  const route = routeOf(j);
+  const more = route.length > 1 && !o.done ? `<span title="trasa">➜ ${route.slice(route.indexOf(j.station) + 1).map(s => esc((stationById(s) || {}).name || s)).join(' ➜ ')}</span>` : '';
+  const right = o.done ? `<span class="tiny muted">${fmtTime(j.doneAt)}</span>` : o.sent ? `<span class="tiny muted">${fmtTime(j.createdAt)}</span>` : '';
+  const where = o.sent ? `<span>${j.active ? esc((stationById(j.station) || {}).name || '') : '✓ gotowe'}</span>` : '';
+  return `<div class="jcard ${cls}" ${drag} data-job="${esc(j.id)}" onclick="jobDialog('${esc(j.id)}')">
+    <div class="t">${o.n ? `<span class="n">${o.n}</span>` : ''}<span class="nm">${esc(j.title)}</span>${right}</div>
+    <div class="s">${j.exec ? `<span class="ex">${ex ? avatarHtml(ex, 'sm') + ' ' : ''}${esc(j.exec)}</span>` : ''}${j.comm ? `<span>${esc(j.comm)}</span>` : ''}</div>
+    <div class="s">${j.sheets ? `<span>${j.sheets} ark.</span>` : ''}${j.parts ? `<span>${j.parts} elem.</span>` : ''}${j.thick ? `<span>${j.thick} mm</span>` : ''}${dueHtml(j.due)}${more}${where}${j.note ? `<span title="${esc(j.note)}">📝</span>` : ''}</div></div>`;
+}
+// przeciąganie kolejki (tylko kierownik) + upuszczanie plików
+function wireBoard() {
+  document.querySelectorAll('.jcard[draggable="true"]').forEach(c => {
+    c.addEventListener('dragstart', e => { S.dragging = c.dataset.job; c.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.dataset.job); });
+    c.addEventListener('dragend', () => { S.dragging = null; c.classList.remove('dragging'); document.querySelectorAll('.drop-line').forEach(x => x.remove()); render(); });
+  });
+  document.querySelectorAll('.qlist[data-q]').forEach(q => {
+    q.addEventListener('dragover', e => {
+      if (!S.dragging) return; e.preventDefault();
+      document.querySelectorAll('.drop-line').forEach(x => x.remove());
+      const line = document.createElement('div'); line.className = 'drop-line';
+      const after = [...q.querySelectorAll('.jcard:not(.dragging)')].find(c => { const r = c.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+      after ? q.insertBefore(line, after) : q.appendChild(line);
+    });
+    q.addEventListener('drop', async e => {
+      e.preventDefault(); const id = S.dragging; if (!id) return;
+      const line = q.querySelector('.drop-line');
+      const cards = [...q.children].filter(c => c.classList.contains('jcard') && !c.classList.contains('dragging') || c === line);
+      const k = cards.indexOf(line), prevId = k > 0 ? cards[k - 1].dataset.job : null, nextId = cards[k + 1] && cards[k + 1].dataset.job;
+      const ord = x => { const j = S.jobs.find(y => y.id === x); return j ? j.order || 0 : 0; };
+      const a = prevId ? ord(prevId) : null, b = nextId ? ord(nextId) : null;
+      const order = a == null && b == null ? Date.now() : a == null ? b - 1000 : b == null ? a + 1000 : (a + b) / 2;
+      const j = S.jobs.find(x => x.id === id), st = q.dataset.q;
+      S.dragging = null;
+      const o = { order };
+      if (j.station !== st) { o.station = st; o.route = [st]; o.ann = ''; }
+      try { await upd(id, o); if (o.station) toast('Przeniesiono na: ' + stationById(st).name, 'success'); } catch (err) { toast('Błąd: ' + err.message, 'error'); }
+    });
+  });
+  document.querySelectorAll('[data-dropfiles]').forEach(z => {
+    z.addEventListener('dragover', e => { if (S.dragging) return; e.preventDefault(); z.classList.add('over'); });
+    z.addEventListener('dragleave', () => z.classList.remove('over'));
+    z.addEventListener('drop', async e => { e.preventDefault(); z.classList.remove('over'); await dropFiles(z.dataset.dropfiles, [...e.dataTransfer.files]); });
+  });
+}
+async function dropFiles(station, files) {
+  const txts = files.filter(f => /\.txt$/i.test(f.name));
+  if (!txts.length) return toast('Upuść pliki .txt z rozkrojem (razem z .txt_dat)', 'error', 4000);
+  const read = f => f ? new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsText(f, 'windows-1250'); }) : Promise.resolve('');
+  const list = [];
+  for (const f of txts) list.push({ name: f.name, folder: '', txt: await read(f), dat: await read(files.find(x => x.name.toLowerCase() === f.name.toLowerCase() + '_dat')), mtime: new Date(f.lastModified).toISOString() });
+  const groups = {};
+  list.forEach(f => { const k = parsePattern(f.txt).nord || f.name; (groups[k] = groups[k] || []).push(f); });
+  for (const k in groups) await createJob(station, { ...summarize(groups[k]), files: groups[k] });
+  toast(`Dodano ${Object.keys(groups).length} zlec. do kolejki`, 'success');
+}
+
+// ---------------------------------------------------------------- HALA (plan z maszynami; układ ustawia kierownik)
+const C_SET = P + 'settings';
+const FOOT = { panel: [7, 4], cnc: [5, 3], lak: [6, 4], cad: [4.5, 2.5] };   // domyślny obrys maszyny [m]
+// maszyny, do których rysownik wysyła pliki: panelówka, CNC (i każda z agentem pilnującym folderu)
+const receivesFiles = st => st.kind === 'panel' || st.kind === 'cnc' || (!!st.watch && st.kind !== 'cad');
+function hallBoxes() {
+  const H = S.hall, out = [];
+  let cx = 1.5, cy = 1.5, rowH = 0;
+  stationsSorted().forEach(st => {
+    const f = FOOT[st.kind] || [4, 3];
+    let p = st.pos && st.pos.x != null ? { ...st.pos } : null;
+    if (!p) { // automatycznie: rzędem wzdłuż hali
+      if (cx + f[0] > H.w - 1) { cx = 1.5; cy += rowH + 2; rowH = 0; }
+      p = { x: cx, y: cy, w: f[0], h: f[1] }; cx += f[0] + 2.5; rowH = Math.max(rowH, f[1]);
+    }
+    p.w = p.w || f[0]; p.h = p.h || f[1];
+    out.push({ st, ...p });
+  });
+  return out;
+}
+function hallSvg() {
+  const H = S.hall, edit = S.hallEdit && isBoss(), PAD = 1.6, boxes = hallBoxes();
+  const steps = stepsToday();
+  let g = `<svg id="hall-svg" viewBox="${-PAD} ${-PAD} ${H.w + PAD * 2} ${H.h + PAD * 2}" xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI, Arial">
+    <defs><marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#dd6b20"/></marker>
+      <pattern id="grid1" width="1" height="1" patternUnits="userSpaceOnUse"><path d="M1 0H0V1" fill="none" stroke="#e7e2d6" stroke-width=".03"/></pattern>
+      <pattern id="grid5" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="url(#grid1)"/><path d="M5 0H0V5" fill="none" stroke="#d8d1c0" stroke-width=".05"/></pattern></defs>
+    <rect x="0" y="0" width="${H.w}" height="${H.h}" fill="#fbfaf6"/><rect x="0" y="0" width="${H.w}" height="${H.h}" fill="url(#grid5)"/>
+    <rect x="0" y="0" width="${H.w}" height="${H.h}" fill="none" stroke="#2d3748" stroke-width=".22"/>
+    <text x="${H.w / 2}" y="${-.55}" font-size=".55" text-anchor="middle" fill="#718096">${String(H.w).replace('.', ',')} m</text>
+    <text x="${-.55}" y="${H.h / 2}" font-size=".55" text-anchor="middle" fill="#718096" transform="rotate(-90 ${-.55} ${H.h / 2})">${String(H.h).replace('.', ',')} m</text>`;
+  // strefy / obiekty (magazyn płyt, brama, biuro…)
+  (H.objects || []).forEach(o => {
+    const sel = edit && S.hallSel && S.hallSel.id === o.id;
+    g += `<g data-obj="${esc(o.id)}" class="${edit ? 'hmov' : ''}"><rect x="${o.x}" y="${o.y}" width="${o.w}" height="${o.h}" fill="${o.gate ? '#fefcbf' : '#edf2f7'}" stroke="${sel ? '#dd6b20' : '#a0aec0'}" stroke-width="${sel ? .14 : .07}" stroke-dasharray=".35 .25"/>
+      <text x="${o.gate ? o.x + o.w / 2 : o.x + .35}" y="${o.gate ? o.y + o.h / 2 + .2 : o.y + .85}" font-size="${Math.min(.65, o.gate ? o.h * .6 : 1, o.w / Math.max(4, o.name.length) * 1.7)}" text-anchor="${o.gate ? 'middle' : 'start'}" fill="#718096" font-weight="700">${esc(o.name)}</text>
+      ${edit ? `<rect data-rs="obj:${esc(o.id)}" x="${o.x + o.w - .45}" y="${o.y + o.h - .45}" width=".45" height=".45" fill="#dd6b20" style="cursor:nwse-resize"/>` : ''}</g>`;
+  });
+  // przepływ: rysownik CAD wysyła pliki RÓWNOLEGLE do każdej maszyny, która je odbiera (panelówka, CNC)
+  const ctr = b => [b.x + b.w / 2, b.y + b.h / 2];
+  const clip = (bx0, x0, y0, x1, y1) => { const dx = x1 - x0, dy = y1 - y0, tx = dx ? (bx0.w / 2 + .3) / Math.abs(dx) : 1e9, ty = dy ? (bx0.h / 2 + .3) / Math.abs(dy) : 1e9, t = Math.min(tx, ty, 1); return [x0 + dx * t, y0 + dy * t]; };
+  const cad = boxes.find(b => b.st.kind === 'cad');
+  if (cad) boxes.filter(b => receivesFiles(b.st)).forEach(b => {
+    const [ax, ay] = ctr(cad), [bx, by] = ctr(b), [sx, sy] = clip(cad, ax, ay, bx, by), [ex, ey] = clip(b, bx, by, ax, ay);
+    const moving = S.jobs.some(j => j.station === b.st.id && j.status === 'new');
+    g += `<line x1="${sx}" y1="${sy}" x2="${ex}" y2="${ey}" stroke="#dd6b20" stroke-width=".12" stroke-dasharray=".4 .3" marker-end="url(#arr)" class="${moving ? 'flowmv' : ''}" opacity=".8"/>`;
+  });
+  // maszyny
+  boxes.forEach(b => {
+    const st = b.st, on = isOnline(st), run = runningAt(st.id), qn = jobsAt(st.id, 'new').length, op = run && userById(run.operator);
+    const doneN = steps.filter(s => s.st === st.id).length, sel = edit && S.hallSel && S.hallSel.id === st.id;
+    const fill = run ? '#ebf8ff' : on ? '#ffffff' : '#eef0f3', stroke = sel ? '#dd6b20' : run ? '#3182ce' : on ? '#38a169' : '#a0aec0';
+    let s = Math.min(b.h * .55, 2.2, b.w * .35);
+    if (b.w - s - 1 < st.name.length * .42) s = 0;            // wąskie pole: bez ikony, cała szerokość na napis
+    const ix = b.x + .35, iy = b.y + (b.h - s) / 2, tx = s ? ix + s + .35 : b.x + .45;
+    const fs = Math.min(.85, b.h / 4.2, (b.w - (tx - b.x) - .4) / (Math.max(5, st.name.length) * .56));
+    const status = st.kind === 'cad' ? (on ? 'komputer pracuje' : 'wyłączony') : run ? userName(op) : !on ? 'wyłączony' : qn ? 'czeka na Play' : 'wolne';
+    g += `<g data-st="${esc(st.id)}" class="hm ${edit ? 'hmov' : ''}" style="cursor:${edit ? 'move' : 'pointer'}">
+      <rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx=".25" fill="${fill}" stroke="${stroke}" stroke-width="${sel ? .18 : .12}"/>
+      ${run && s ? `<circle class="hspin" cx="${ix + s / 2}" cy="${iy + s / 2}" r="${s / 2 + .12}" fill="none" stroke="#3182ce" stroke-width=".12" stroke-dasharray="${(s / 2 + .12) * 2.2} ${(s / 2 + .12) * 4.1}"/>` : ''}
+      ${s ? machineIcon(st.kind).replace('<svg class="ic"', `<svg x="${ix}" y="${iy}" width="${s}" height="${s}" opacity="${on ? 1 : .4}"`).replace('<path d="M', run && st.kind === 'panel' ? '<path class="hspin" d="M' : '<path d="M') : ''}
+      <circle cx="${b.x + .32}" cy="${b.y + .32}" r=".14" fill="${on ? '#38a169' : '#a0aec0'}"/>
+      <text x="${tx}" y="${b.y + b.h / 2 - fs * .35}" font-size="${fs}" font-weight="800" fill="#1a202c">${esc(st.name)}</text>
+      <text x="${tx}" y="${b.y + b.h / 2 + fs * .85}" font-size="${fs * .72}" fill="${run ? '#2b6cb0' : qn && on ? '#c05621' : '#718096'}" font-weight="${run || qn ? 700 : 400}">${esc(status)}</text>
+      ${run ? `<text x="${tx}" y="${b.y + b.h / 2 + fs * 1.85}" font-size="${fs * .8}" fill="#3182ce" font-weight="800" data-since="${esc(run.startedAt)}"></text>` : ''}
+      ${run && op ? `<g><circle cx="${b.x + b.w - .75}" cy="${b.y + b.h - .75}" r=".55" fill="${esc(op.color || '#718096')}" stroke="#fff" stroke-width=".08"/><text x="${b.x + b.w - .75}" y="${b.y + b.h - .59}" font-size=".42" text-anchor="middle" fill="#fff" font-weight="700">${esc((op.login || '?').slice(0, 3).toUpperCase())}</text></g>` : ''}
+      ${st.kind !== 'cad' && qn ? `<g><circle cx="${b.x + b.w}" cy="${b.y}" r=".5" fill="#dd6b20"/><text x="${b.x + b.w}" y="${b.y + .18}" font-size=".5" text-anchor="middle" fill="#fff" font-weight="800">${qn}</text></g>` : ''}
+      ${svcState(st) === 'late' || svcState(st) === 'warn' ? `<text x="${b.x + .85}" y="${b.y + .55}" font-size=".5" text-anchor="middle" class="${svcState(st) === 'late' ? 'hblink' : ''}">🔧</text>` : ''}
+      ${doneN && !run ? `<text x="${b.x + b.w - .3}" y="${b.y + b.h - .3}" font-size=".4" text-anchor="end" fill="#38a169" font-weight="700">✓ ${doneN} dziś</text>` : ''}
+      ${edit ? `<rect data-rs="st:${esc(st.id)}" x="${b.x + b.w - .45}" y="${b.y + b.h - .45}" width=".45" height=".45" fill="#dd6b20" style="cursor:nwse-resize"/>` : ''}</g>`;
+  });
+  return g + '</svg>';
+}
+function hallHtml() {
+  const edit = S.hallEdit && isBoss(), H = S.hall;
+  return `<div class="view"><div style="display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap"><h2 style="flex:1">Hala</h2>
+    <span class="tiny muted"><span style="color:var(--green)">●</span> komputer włączony &nbsp; <span style="color:var(--blue)">◌</span> pracuje &nbsp; <span style="color:var(--mid)">●</span> wyłączony &nbsp; <span style="color:var(--accent)">⬤</span> zleceń w kolejce</span>
+    ${isBoss() ? `<button class="btn ${edit ? 'btn-solid' : ''}" onclick="hallToggleEdit()">${edit ? '✔ Gotowe' : '✎ Ustaw halę'}</button>` : ''}</div>
+    ${edit ? `<div class="panel" style="display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:10px 14px">
+      <div class="fld" style="margin:0"><label>Hala — długość [m]</label><input class="inp" type="number" min="5" step="0.5" value="${H.w}" style="width:90px" onchange="hallSize('w',this.value)"></div>
+      <div class="fld" style="margin:0"><label>szerokość [m]</label><input class="inp" type="number" min="5" step="0.5" value="${H.h}" style="width:90px" onchange="hallSize('h',this.value)"></div>
+      <button class="btn" onclick="hallAddObj(false)">＋ Strefa (magazyn, biuro…)</button><button class="btn" onclick="hallAddObj(true)">＋ Brama / drzwi</button>
+      <button class="btn" onclick="hallRotate()" ${S.hallSel ? '' : 'disabled'}>↻ Obróć zaznaczone</button>
+      <button class="btn btn-red" onclick="hallDelObj()" ${S.hallSel && S.hallSel.type === 'obj' ? '' : 'disabled'}>Usuń strefę</button>
+      <span class="tiny muted" style="flex-basis:100%">Przeciągaj maszyny i strefy myszą (siatka 0,5 m), róg ▪ zmienia wymiar, dwuklik na strefie = zmiana nazwy. Zapisuje się samo.</span></div>` : ''}
+    <div id="hall-wrap" style="background:#fff;border:1px solid var(--line);padding:8px">${hallSvg()}</div>
+    <div id="hall-tip" class="hidden" style="position:fixed;z-index:150;background:#fff;border:1px solid var(--line);box-shadow:0 8px 28px rgba(0,0,0,.18);padding:12px 14px;min-width:240px;max-width:320px;pointer-events:none;font-size:.85rem"></div></div>`;
+}
+function hallTipHtml(st) {
+  const on = isOnline(st), run = runningAt(st.id), q = jobsAt(st.id, 'new'), sv = st.service || {};
+  const done = stepsToday().filter(s => s.st === st.id);
+  return `<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span class="dot ${on ? 'on' : ''}"></span><b style="font-size:1rem">${esc(st.name)}</b></div>
+    <div class="tiny muted" style="margin-bottom:8px">${on ? 'komputer włączony' : st.seenAt ? 'komputer wyłączony · ' + ago(st.seenAt) : 'agent nie zainstalowany'}</div>
+    ${run ? `<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">${avatarHtml(userById(run.operator))}<div><b>${esc(userName(userById(run.operator)))}</b><div class="tiny">${esc(run.title)} · ${esc(run.exec || '')}</div></div><b class="timer" style="margin-left:auto;font-size:1rem" data-since="${esc(run.startedAt)}"></b></div>` : ''}
+    ${st.kind !== 'cad' ? `<div class="tiny" style="margin:6px 0 2px;font-weight:700;color:var(--gray)">KOLEJKA (${q.length})</div>${q.slice(0, 4).map((j, i) => `<div class="tiny">${i + 1}. <b>${esc(j.title)}</b> ${esc(j.exec || '')} ${j.sheets ? '· ' + j.sheets + ' ark.' : ''}</div>`).join('') || '<div class="tiny muted">pusta</div>'}${q.length > 4 ? `<div class="tiny muted">…i ${q.length - 4} więcej</div>` : ''}
+      <div class="tiny" style="margin-top:6px">Dziś zrobione: <b>${done.length}</b></div>` : ''}
+    ${sv.next || sv.phone ? `<div class="tiny" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line)">🔧 przegląd: <b class="${svcState(st) === 'late' ? 'due-soon' : ''}">${esc(fmtDate(sv.next) || '—')}</b>${sv.phone ? ' · serwis ' + esc(sv.phone) : ''}</div>` : ''}`;
+}
+function wireHall() {
+  const svg = $('hall-svg'); if (!svg) return;
+  const tip = $('hall-tip');
+  svg.onmousemove = e => {
+    const g = e.target.closest('[data-st]');
+    if (!g || S.hallDrag) { tip.classList.add('hidden'); return; }
+    const st = stationById(g.dataset.st); if (!st) return;
+    if (tip.dataset.st !== st.id || tip.classList.contains('hidden')) { tip.innerHTML = hallTipHtml(st); tip.dataset.st = st.id; tick(); }
+    tip.classList.remove('hidden');
+    const r = tip.getBoundingClientRect();
+    tip.style.left = Math.min(window.innerWidth - r.width - 10, e.clientX + 16) + 'px';
+    tip.style.top = Math.min(window.innerHeight - r.height - 10, e.clientY + 16) + 'px';
+  };
+  svg.onmouseleave = () => tip.classList.add('hidden');
+  svg.onclick = e => { if (S.hallEdit) return; const g = e.target.closest('[data-st]'); if (g) machineDialog(g.dataset.st); };
+  if (!(S.hallEdit && isBoss())) return;
+  const toM = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  const snap = v => Math.round(v * 2) / 2;
+  svg.ondblclick = e => { const g = e.target.closest('[data-obj]'); if (!g) return; const o = S.hall.objects.find(x => x.id === g.dataset.obj); const n = prompt('Nazwa strefy', o.name); if (n) { o.name = n.trim(); saveHall(); } };
+  svg.onpointerdown = e => {
+    const rs = e.target.closest('[data-rs]'), g = e.target.closest('[data-st],[data-obj]');
+    if (!g && !rs) { S.hallSel = null; renderHallOnly(); return; }
+    e.preventDefault();
+    const m0 = toM(e);
+    let item, type;
+    const key = rs ? rs.dataset.rs : g.dataset.st ? 'st:' + g.dataset.st : 'obj:' + g.dataset.obj;
+    const [t, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    if (t === 'st') { const b = hallBoxes().find(x => x.st.id === id); item = { x: b.x, y: b.y, w: b.w, h: b.h }; type = 'st'; }
+    else { item = S.hall.objects.find(x => x.id === id); type = 'obj'; }
+    S.hallSel = { type, id };
+    const start = { ...item }, resize = !!rs;
+    S.hallDrag = true;
+    const move = ev => {
+      const m = toM(ev), dx = m.x - m0.x, dy = m.y - m0.y;
+      const n = resize ? { ...start, w: Math.max(1, snap(start.w + dx)), h: Math.max(1, snap(start.h + dy)) }
+                       : { ...start, x: Math.min(S.hall.w - start.w, Math.max(0, snap(start.x + dx))), y: Math.min(S.hall.h - start.h, Math.max(0, snap(start.y + dy))) };
+      if (type === 'st') { const st = stationById(id); st.pos = { ...(st.pos || {}), ...n }; } else Object.assign(item, n);
+      renderHallOnly();
+    };
+    const up = async () => {
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up);
+      S.hallDrag = false;
+      if (type === 'st') { const st = stationById(id); if (st.pos) await db.collection(C_ST).doc(id).set({ pos: st.pos }, { merge: true }); }
+      else await saveHall();
+      render();
+    };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    renderHallOnly();
+  };
+}
+function renderHallOnly() { const w = $('hall-wrap'); if (w) { w.innerHTML = hallSvg(); wireHall(); tick(); } }
+async function saveHall() { await db.collection(C_SET).doc('hall').set({ w: S.hall.w, h: S.hall.h, objects: S.hall.objects || [] }); }
+function hallToggleEdit() {
+  S.hallEdit = !S.hallEdit; S.hallSel = null;
+  // przy pierwszym ustawianiu zapisz automatyczny układ, żeby maszyny nie skakały
+  if (S.hallEdit) hallBoxes().forEach(b => { if (!(b.st.pos && b.st.pos.x != null)) { b.st.pos = { x: b.x, y: b.y, w: b.w, h: b.h }; db.collection(C_ST).doc(b.st.id).set({ pos: b.st.pos }, { merge: true }); } });
+  render();
+}
+async function hallSize(k, v) { const n = Math.max(5, Math.min(300, parseFloat(String(v).replace(',', '.')) || 0)); if (!n) return; S.hall[k] = n; await saveHall(); render(); }
+async function hallAddObj(gate) {
+  const name = prompt(gate ? 'Nazwa (np. Brama wjazdowa)' : 'Nazwa strefy (np. Magazyn płyt, Biuro, Okleiniarka)', gate ? 'Brama' : 'Magazyn płyt'); if (!name) return;
+  const o = { id: 'o' + Date.now().toString(36), name: name.trim(), x: 1, y: 1, w: gate ? 4 : 6, h: gate ? 1 : 4, gate: !!gate };
+  S.hall.objects = [...(S.hall.objects || []), o]; S.hallSel = { type: 'obj', id: o.id }; await saveHall(); render();
+}
+async function hallRotate() {
+  const s = S.hallSel; if (!s) return;
+  if (s.type === 'st') { const st = stationById(s.id), b = hallBoxes().find(x => x.st.id === s.id); st.pos = { x: b.x, y: b.y, w: b.h, h: b.w }; await db.collection(C_ST).doc(s.id).set({ pos: st.pos }, { merge: true }); }
+  else { const o = S.hall.objects.find(x => x.id === s.id); [o.w, o.h] = [o.h, o.w]; await saveHall(); }
+  render();
+}
+async function hallDelObj() {
+  const s = S.hallSel; if (!s || s.type !== 'obj') return;
+  S.hall.objects = S.hall.objects.filter(x => x.id !== s.id); S.hallSel = null; await saveHall(); render();
+}
+
+// ---------------------------------------------------------------- okna
+function modal({ title, body, footer = '', wide = false }) {
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  bg.innerHTML = `<div class="modal ${wide ? 'wide' : ''}"><div class="modal-h"><h2>${title}</h2><button class="modal-x" data-x>×</button></div><div class="modal-b">${body}</div>${footer ? `<div class="modal-f">${footer}</div>` : ''}</div>`;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', key); };
+  const key = e => { if (e.key === 'Escape') close(); };
+  bg.addEventListener('mousedown', e => { if (e.target === bg) close(); });
+  bg.querySelector('[data-x]').onclick = close;
+  document.addEventListener('keydown', key);
+  document.body.appendChild(bg);
+  return { el: bg, close, q: s => bg.querySelector(s) };
+}
+function confirmBox(msg, ok = 'OK') {
+  return new Promise(res => {
+    const m = modal({ title: 'Potwierdź', body: `<p>${msg}</p>`, footer: `<button class="btn" data-n>Anuluj</button><button class="btn btn-solid" data-y>${ok}</button>` });
+    m.q('[data-n]').onclick = () => { m.close(); res(false); };
+    m.q('[data-y]').onclick = () => { m.close(); res(true); };
+  });
+}
+
+function jobDialog(id) {
+  const j = S.jobs.find(x => x.id === id) || S.doneToday.find(x => x.id === id) || (S.hist && S.hist.jobs.find(x => x.id === id));
+  if (!j) return;
+  const st = stationById(j.station), ex = userByAlias(j.exec), by = userById(j.by);
+  const twins = j.nord ? [...S.jobs, ...S.doneToday].filter((x, i, a) => a.findIndex(y => y.id === x.id) === i && x.id !== j.id && x.nord && nordNo(x.nord) === nordNo(j.nord)) : [];
+  const statusChip = !j.active ? '<span class="chip green">✓ gotowe</span>' : j.status === 'run' ? `<span class="chip blue">▶ w toku · ${esc(st ? st.name : j.station)}</span>` : `<span class="chip orange">w kolejce · ${esc(st ? st.name : j.station)}</span>`;
+  const boss = isBoss();
+  // trasa
+  const route = routeOf(j), ci = route.indexOf(j.station), doneSt = (j.steps || []).map(s => s.st);
+  const prod = stationsSorted().filter(s => s.kind !== 'cad');
+  const routeHtml = `<div class="route" id="jd-route">${prod.map((s, i) => {
+    const cur = j.active && s.id === j.station, past = doneSt.includes(s.id) && !cur, on = route.includes(s.id) && !past && !cur;
+    return `${i ? '<span class="ar">➜</span>' : ''}<button class="rs ${cur ? 'cur' : past ? 'past' : on ? 'on' : ''}" data-rs="${esc(s.id)}" ${!boss || cur || past || !j.active ? 'disabled' : ''}>${past ? '✓ ' : cur ? '● ' : ''}${esc(s.name)}</button>`;
+  }).join('')}</div><div class="tiny muted" style="margin-top:6px">${boss && j.active ? 'Rysownik wysyła pliki osobno na każdą maszynę. Tu możesz dodać, gdzie zlecenie ma trafić PO tej maszynie (np. lakiernia) — po Stop przejdzie tam samo.' : ''}</div>`;
+  const steps = (j.steps || []).map(s => `<tr><td>${esc((stationById(s.st) || {}).name || s.st)}</td><td>${avatarHtml(userById(s.op), 'sm')} ${esc(userName(userById(s.op)))}</td><td>${ago(s.start)}</td><td>${fmtTime(s.end)}</td><td><b>${durTxt(Date.parse(s.end) - Date.parse(s.start))}</b></td></tr>`).join('');
+  const runRow = j.status === 'run' && j.active ? `<tr style="background:#f0f7ff"><td>${esc(st ? st.name : '')}</td><td>${avatarHtml(userById(j.operator), 'sm')} ${esc(userName(userById(j.operator)))}</td><td>${ago(j.startedAt)}</td><td>…</td><td><b class="timer" style="font-size:.9rem" data-since="${esc(j.startedAt)}"></b></td></tr>` : '';
+  // pliki: rozkrój + elementy
+  const files = j.files || [];
+  let pats = '', parts = {};
+  const plain = files.filter(f => !/PR_TAGLI/.test(f.txt || ''));
+  files.filter(f => /PR_TAGLI/.test(f.txt || '')).forEach(f => {
+    const p = parsePattern(f.txt), dat = parseDat(f.dat);
+    Object.assign(parts, dat);
+    pats += `<div class="pat"><div class="pat-h"><b>${esc(f.name)}</b><span class="muted">${p.dimx}×${p.dimy} mm · ${p.thick || '?'} mm · ${p.n}× płyta · ${p.parts} elem. na płycie</span></div>${p.root.ch.length ? patternSvg(p, dat) : '<div class="muted tiny">brak cięć w pliku</div>'}</div>`;
+  });
+  const partRows = Object.values(parts).sort((a, b) => (+a.pos || 0) - (+b.pos || 0)).map(d => {
+    const e = (d.edges || '').slice(0, 4), n = (e.match(/T/g) || []).length;
+    return `<tr><td class="c"><b>${esc(d.pos)}</b></td><td class="c">${d.L} × ${d.W}</td><td class="c">${d.qty}</td><td>${n ? `${n} ${n === 1 ? 'bok' : 'boki'} <span class="muted tiny">(${esc(e)})</span>` : '—'}</td><td class="tiny muted">${esc(d.id)}</td></tr>`;
+  }).join('');
+  const body = `
+    <div style="display:flex;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap">${statusChip}${j.due ? `<span class="chip ${(Date.parse(j.due) - dayStart()) / 86400000 <= 1 ? 'red' : ''}">termin ${esc(fmtDate(j.due))}</span>` : ''}</div>
+    <div class="kv">
+      <div><span>Wykonawca</span><b>${ex ? avatarHtml(ex, 'sm') + ' ' : ''}${esc(j.exec || '—')}</b></div>
+      <div><span>Opis</span><b>${esc(j.comm || '—')}</b></div>
+      <div><span>Materiał</span><b>${esc(j.mater || '—')}</b></div>
+      <div><span>Grubość</span><b>${j.thick ? j.thick + ' mm' : '—'}</b></div>
+      <div><span>Płyty</span><b>${j.sheets || '—'}</b></div>
+      <div><span>Elementy</span><b>${j.parts || '—'}</b></div>
+      <div><span>Przyszło</span><b>${ago(j.createdAt)}</b></div>
+      <div><span>Skąd</span><b>${esc(by ? userName(by) : String(j.by || '').replace(/^agent:/, 'folder · '))}</b></div>
+    </div>
+    ${twins.length ? `<div class="chip blue" style="margin-bottom:8px">To samo zlecenie także na: ${twins.map(t => esc((stationById(t.station) || {}).name || t.station) + (t.status === 'run' ? ' (w toku)' : t.active ? ' (w kolejce)' : ' (gotowe)')).join(', ')}</div>` : ''}
+    <h4 class="sec">Dalej po tej maszynie</h4>${routeHtml}
+    <h4 class="sec">Uwagi</h4>${boss ? `<textarea class="inp" id="jd-note" rows="2" style="width:100%" placeholder="np. pilne, po pocięciu zawołać Jarka">${esc(j.note || '')}</textarea>` : `<div>${esc(j.note || '—')}</div>`}
+    ${steps || runRow ? `<h4 class="sec">Przebieg</h4><table class="t"><thead><tr><th>Maszyna</th><th>Kto</th><th>Start</th><th>Stop</th><th>Czas</th></tr></thead><tbody>${steps}${runRow}</tbody></table>` : ''}
+    ${pats ? `<h4 class="sec">Rozkrój (${files.length - plain.length} ${files.length - plain.length === 1 ? 'plik' : 'plików'})</h4><div class="pats">${pats}</div>` : ''}
+    ${plain.length ? `<h4 class="sec">Pliki (${plain.length})</h4><div class="tiny">${plain.map(f => `<div>📄 ${esc(f.folder ? f.folder + ' / ' : '')}<b>${esc(f.name)}</b> <span class="muted">${f.mtime ? ago(f.mtime) : ''}</span></div>`).join('')}</div>` : ''}
+    ${partRows ? `<h4 class="sec">Elementy</h4><table class="t"><thead><tr><th class="c">Poz.</th><th class="c">Wymiar (mm)</th><th class="c">Ilość</th><th>Okleina</th><th>Kod</th></tr></thead><tbody>${partRows}</tbody></table>` : ''}`;
+  const can = st && canOperate(st) && j.active;
+  const footer = `<div class="l">${boss && j.active ? `<button class="btn btn-red" data-a="del">Usuń</button><button class="btn" data-a="fin">✓ Zakończ całe</button>` : ''}${boss && j.active && j.status === 'run' ? '<button class="btn" data-a="back">↩ Do kolejki</button>' : ''}</div>
+    ${can && j.status === 'new' ? '<button class="btn" data-a="play" style="color:var(--green);border-color:#9ae6b4">▶ Play</button>' : ''}${can && j.status === 'run' ? '<button class="btn" data-a="stop" style="color:var(--red);border-color:#feb2b2">■ Stop</button>' : ''}
+    ${boss && j.active ? '<button class="btn btn-solid" data-a="save">Zapisz</button>' : '<button class="btn" data-x2>Zamknij</button>'}`;
+  const m = modal({ title: esc(j.title), body, footer, wide: true });
+  let newRoute = [...route];
+  m.el.querySelectorAll('[data-rs]').forEach(b => b.onclick = () => {
+    const id2 = b.dataset.rs;
+    if (newRoute.includes(id2)) newRoute = newRoute.filter(x => x !== id2); else newRoute.push(id2);
+    const order = stationsSorted().map(s => s.id);
+    newRoute = [...new Set(newRoute)].sort((a, c) => order.indexOf(a) - order.indexOf(c));
+    b.classList.toggle('on', newRoute.includes(id2));
+  });
+  const x2 = m.q('[data-x2]'); if (x2) x2.onclick = m.close;
+  m.el.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+    const a = b.dataset.a;
+    try {
+      if (a === 'save') {
+        const order = stationsSorted().map(s => s.id), cur = order.indexOf(j.station);
+        const r = newRoute.filter(x => x === j.station || order.indexOf(x) > cur);
+        if (!r.includes(j.station)) r.unshift(j.station);
+        await upd(j.id, { route: r, note: ($('jd-note') || {}).value || '' }); toast('Zapisano', 'success');
+      }
+      if (a === 'play') await startJob(j, isBoss() && roleOf(S.me) !== st.kind ? (await pickOperator(st)) : S.me.id);
+      if (a === 'stop') await stopJob(j);
+      if (a === 'back') await backToQueue(j);
+      if (a === 'fin') { if (!await confirmBox(`Oznaczyć <b>${esc(j.title)}</b> jako gotowe (pominąć pozostałe maszyny)?`, 'Zakończ')) return; await finishNow(j); }
+      if (a === 'del') { if (!await confirmBox(`Usunąć zlecenie <b>${esc(j.title)}</b>? Tego nie da się cofnąć.`, 'Usuń')) return; await db.collection(C_JOBS).doc(j.id).delete(); }
+      m.close();
+    } catch (e) { if (e !== 'cancel') toast('Błąd: ' + e.message, 'error', 5000); }
+  });
+  tick();
+}
+// kierownik uruchamia za kogoś: wybór operatora
+function pickOperator(st) {
+  return new Promise((res, rej) => {
+    const ops = S.users.filter(u => hasKuna(u) && roleOf(u) === st.kind);
+    if (!ops.length) return res(S.me.id);
+    const m = modal({ title: 'Kto pracuje na: ' + esc(st.name) + '?', body: `<div class="login-team">${ops.map(u => `<button class="la" data-u="${esc(u.id)}">${avatarHtml(u)}<span>${esc(userName(u))}</span></button>`).join('')}<button class="la" data-u="${esc(S.me.id)}">${avatarHtml(S.me)}<span>ja</span></button></div>` });
+    m.el.querySelectorAll('[data-u]').forEach(b => b.onclick = () => { m.close(); res(b.dataset.u); });
+    m.q('[data-x]').addEventListener('click', () => rej('cancel'));
+  });
+}
+function addJobDialog(stId) {
+  const st = stationById(stId);
+  const m = modal({ title: 'Nowe zadanie · ' + esc(st.name), body: `
+    <div class="fld"><label>Nazwa *</label><input id="aj-t" placeholder="np. Fronty kuchnia Kowalski"></div>
+    <div class="row2"><div class="fld"><label>Wykonawca / dla kogo</label><input id="aj-e" placeholder="np. YARO"></div><div class="fld"><label>Termin</label><input id="aj-d" type="date"></div></div>
+    <div class="fld"><label>Uwagi</label><textarea id="aj-n" rows="2"></textarea></div>`,
+    footer: '<button class="btn" data-c>Anuluj</button><button class="btn btn-solid" data-ok>Dodaj do kolejki</button>' });
+  m.q('[data-c]').onclick = m.close;
+  setTimeout(() => $('aj-t').focus(), 30);
+  m.q('[data-ok]').onclick = async () => {
+    const t = $('aj-t').value.trim(); if (!t) return toast('Podaj nazwę', 'error');
+    await createJob(stId, { title: t, exec: $('aj-e').value.trim().toUpperCase(), due: $('aj-d').value, note: $('aj-n').value.trim() });
+    m.close(); toast('Dodano do kolejki: ' + st.name, 'success');
+  };
+}
+
+// ---------------------------------------------------------------- MOJE STANOWISKO (operator w przeglądarce)
+function myStations() {
+  const r = roleOf(S.me);
+  return stationsSorted().filter(s => s.kind !== 'cad' && (isBoss() || s.kind === r));
+}
+function opHtml() {
+  const list = myStations();
+  if (!list.length) return '<div class="view muted">Brak maszyny dla Twojej funkcji.</div>';
+  let st = stationById(S.myStation); if (!st || !list.includes(st)) st = list[0];
+  const run = runningAt(st.id), queue = jobsAt(st.id, 'new'), next = queue[0];
+  const mineRun = run && run.operator === S.me.id;
+  const done = stepsToday().filter(s => s.st === st.id).sort((a, b) => b.end.localeCompare(a.end));
+  return `<div class="view"><div class="op-wrap">
+    <div class="op-top"><h2>${esc(st.name)}</h2>${list.length > 1 ? `<select class="inp" onchange="S.myStation=this.value;localStorage.setItem('KUNA_STATION',this.value);render()">${list.map(s => `<option value="${esc(s.id)}" ${s === st ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
+      <span class="chip ${isOnline(st) ? 'green' : ''}">${isOnline(st) ? '● komputer włączony' : '○ agent nie odpowiada'}</span></div>
+    <div class="op-card ${run ? 'busy' : ''}"><div class="mico ${st.kind === 'panel' ? 'saw' : ''}"><span class="ring"></span>${machineIcon(st.kind)}</div>
+      <div class="op-main">${run
+        ? `<div class="lbl">Teraz robi ${esc(userName(userById(run.operator)))}</div><div class="big">${esc(run.title)}</div><div class="muted">${esc(run.exec)} ${esc(run.comm || '')} · ${run.sheets || 0} płyt</div><div class="timer" data-since="${esc(run.startedAt)}"></div>`
+        : next ? `<div class="lbl">Następne</div><div class="big">${esc(next.title)}</div><div class="muted">${esc(next.exec)} ${esc(next.comm || '')} · ${next.sheets || 0} płyt · ${next.parts || 0} elem.</div>`
+        : `<div class="lbl">Kolejka pusta</div><div class="big" style="color:var(--gray)">Brak zleceń ☕</div>`}</div>
+      <div>${run ? `<button class="bigbtn stop" onclick="opStop('${esc(run.id)}')" ${mineRun || isBoss() ? '' : 'disabled'}>■ STOP</button>`
+        : `<button class="bigbtn play" onclick="opPlay('${esc(st.id)}')" ${next ? '' : 'disabled'}>▶ PLAY</button>`}</div></div>
+    <div class="row2" style="margin-top:16px;align-items:start">
+      <div><div class="qhead"><span>Kolejka (kolejność ustala kierownik)</span><span>${queue.length}</span></div><div class="qlist">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1 })).join('') : '<div class="qempty">pusto</div>'}</div></div>
+      <div><div class="qhead"><span>Zrobione dziś</span><span>${done.length}</span></div><div class="qlist">${done.length ? done.map(s => `<div class="jcard done" onclick="jobDialog('${esc(s.job.id)}')"><div class="t"><span class="nm">${esc(s.job.title)}</span><span class="tiny muted">${fmtTime(s.start)}–${fmtTime(s.end)}</span></div><div class="s"><span>${durTxt(Date.parse(s.end) - Date.parse(s.start))}</span><span>${esc(userName(userById(s.op)))}</span></div></div>`).join('') : '<div class="qempty">jeszcze nic</div>'}</div></div>
+    </div></div></div>`;
+}
+async function opPlay(stId) {
+  const st = stationById(stId), next = jobsAt(stId, 'new')[0]; if (!next) return;
+  try { await startJob(next, isBoss() && roleOf(S.me) !== st.kind ? await pickOperator(st) : S.me.id); } catch (e) { if (e !== 'cancel') toast('Błąd: ' + e.message, 'error'); }
+}
+async function opStop(id) { const j = S.jobs.find(x => x.id === id); if (j) try { await stopJob(j); toast('Zrobione 👍', 'success'); } catch (e) { toast('Błąd: ' + e.message, 'error'); } }
+
+// szef „do roboty!” — gdy na moją maszynę wpada nowe zlecenie (agent pokazuje to samo na komputerze maszyny)
+let bossPrimed = false;
+function checkBoss() {
+  if (!S.me || !['panel', 'cnc', 'lak'].includes(roleOf(S.me))) return;
+  const mine = myStations().map(s => s.id);
+  const fresh = S.jobs.filter(j => j.status === 'new' && mine.includes(j.station));
+  if (!bossPrimed) { fresh.forEach(j => S.seen.add(j.id + '@' + j.station)); bossPrimed = true; return; }
+  const nu = fresh.filter(j => !S.seen.has(j.id + '@' + j.station));
+  nu.forEach(j => S.seen.add(j.id + '@' + j.station));
+  if (nu.length && !$('boss')) showBoss(nu[0]);
+}
+function showBoss(j) {
+  const d = document.createElement('div'); d.id = 'boss';
+  d.innerHTML = `<div class="boss-in"><img class="boss-face" src="szef.jpg" alt=""><div class="bubble"><div class="say">Do roboty!</div>
+    <div class="what">Nowe zlecenie: <b>${esc(j.title)}</b><br>${esc(j.exec || '')} ${esc(j.comm || '')} · ${j.sheets || 0} płyt · ${j.parts || 0} elem.</div>
+    <div class="acts"><button class="bigbtn play" id="boss-play">▶ PLAY</button><button class="btn" id="boss-later">Później</button></div></div></div>`;
+  document.body.appendChild(d);
+  beep();
+  $('boss-later').onclick = () => d.remove();
+  $('boss-play').onclick = async () => { d.remove(); const first = jobsAt(j.station, 'new')[0]; if (first) await startJob(first, S.me.id); go('op'); };
+  try { if (Notification.permission === 'granted') new Notification('Do roboty!', { body: j.title, icon: 'szef.jpg' }); else if (Notification.permission === 'default') Notification.requestPermission(); } catch (e) {}
+}
+function beep() {
+  try { const a = new AudioContext(), o = a.createOscillator(), g = a.createGain(); o.connect(g); g.connect(a.destination); o.frequency.value = 880; g.gain.setValueAtTime(.2, a.currentTime); g.gain.exponentialRampToValueAtTime(.001, a.currentTime + .6); o.start(); o.stop(a.currentTime + .6); } catch (e) {}
+}
+
+// ---------------------------------------------------------------- HISTORIA
+async function loadHist(days = S.histDays || 30) {
+  S.histDays = days;
+  const from = dayStart(new Date(Date.now() - (days - 1) * 86400000)).toISOString();
+  try {
+    const s = await db.collection(C_JOBS).where('doneAt', '>=', from).get();
+    S.hist = { from, days, jobs: s.docs.map(d => ({ id: d.id, ...d.data() })), open: S.hist && S.hist.open };
+  } catch (e) { S.hist = { from, days, jobs: [], err: e.message }; }
+  render();
+}
+function histHtml() {
+  const H = S.hist, byDay = {};
+  H.jobs.forEach(j => { const k = dayStart(new Date(j.doneAt)).toISOString(); (byDay[k] = byDay[k] || []).push(j); });
+  const days = []; for (let i = H.days - 1; i >= 0; i--) days.push(dayStart(new Date(Date.now() - i * 86400000)));
+  const max = Math.max(1, ...days.map(d => (byDay[d.toISOString()] || []).length));
+  const total = H.jobs.length;
+  const work = H.jobs.reduce((a, j) => a + (j.steps || []).reduce((b, s) => b + (Date.parse(s.end) - Date.parse(s.start)), 0), 0);
+  const perSt = {}; H.jobs.forEach(j => (j.steps || []).forEach(s => { const p = perSt[s.st] = perSt[s.st] || { n: 0, t: 0 }; p.n++; p.t += Date.parse(s.end) - Date.parse(s.start); }));
+  const perOp = {}; H.jobs.forEach(j => (j.steps || []).forEach(s => { const p = perOp[s.op] = perOp[s.op] || { n: 0, t: 0 }; p.n++; p.t += Date.parse(s.end) - Date.parse(s.start); }));
+  let h = `<div class="view"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="flex:1">Historia</h2>
+    ${[7, 30, 90].map(d => `<button class="btn btn-sm ${H.days === d ? 'btn-solid' : ''}" onclick="S.hist=null;loadHist(${d})">${d} dni</button>`).join('')}</div>
+    ${H.err ? `<div class="chip red">${esc(H.err)}</div>` : ''}
+    <div class="sumbar"><div class="sum hl"><b>${total}</b><span>zleceń gotowych · ${H.days} dni</span></div>
+      <div class="sum"><b>${(total / H.days).toFixed(1).replace('.', ',')}</b><span>średnio dziennie</span></div>
+      <div class="sum"><b>${durTxt(work)}</b><span>łączny czas pracy</span></div>
+      ${stationsSorted().filter(s => perSt[s.id]).map(s => `<div class="sum"><b>${perSt[s.id].n}</b><span>${esc(s.name)} · śr. ${durTxt(perSt[s.id].t / perSt[s.id].n)}</span></div>`).join('')}</div>
+    <div class="chart">${days.map(d => { const n = (byDay[d.toISOString()] || []).length, we = d.getDay() === 0 || d.getDay() === 6; return `<div class="b ${we && !n ? 'we' : ''}" style="height:${n / max * 100}%" title="${esc(fmtDay(d))}: ${n}" onclick="histOpen('${d.toISOString()}')">${n ? `<i>${n}</i>` : ''}</div>`; }).join('')}</div>
+    ${Object.keys(perOp).length ? `<div class="panel"><h3>Ludzie</h3><div style="display:flex;flex-wrap:wrap;gap:16px">${Object.entries(perOp).sort((a, b) => b[1].n - a[1].n).map(([id, p]) => { const u = userById(id); return `<div style="display:flex;gap:8px;align-items:center">${avatarHtml(u, 'lg')}<div><b>${esc(userName(u))}</b><div class="tiny muted">${p.n} etapów · ${durTxt(p.t)}</div></div></div>`; }).join('')}</div></div>` : ''}`;
+  [...days].reverse().forEach(d => {
+    const k = d.toISOString(), list = (byDay[k] || []).sort((a, b) => b.doneAt.localeCompare(a.doneAt));
+    if (!list.length) return;
+    const open = H.open === k;
+    h += `<div class="day"><div class="day-h" onclick="histOpen('${k}')"><b>${esc(fmtDay(d))}</b><span class="chip green">${list.length} gotowych</span><span class="muted tiny">${durTxt(list.reduce((a, j) => a + (j.steps || []).reduce((b, s) => b + (Date.parse(s.end) - Date.parse(s.start)), 0), 0))} pracy</span><span class="grow"></span><span>${open ? '▴' : '▾'}</span></div>
+      ${open ? `<div class="day-b"><table class="t"><thead><tr><th>Zlecenie</th><th>Wykonawca</th><th>Przebieg</th><th>Gotowe</th></tr></thead><tbody>${list.map(j => `<tr style="cursor:pointer" onclick="jobDialog('${esc(j.id)}')"><td><b>${esc(j.title)}</b><div class="tiny muted">${esc(j.comm || '')}</div></td><td>${esc(j.exec || '')}</td>
+        <td>${(j.steps || []).map(s => `<span class="chip" title="${esc(userName(userById(s.op)))}">${esc((stationById(s.st) || {}).name || s.st)} · ${durTxt(Date.parse(s.end) - Date.parse(s.start))}</span>`).join(' ') || '—'}</td><td>${fmtTime(j.doneAt)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
+  });
+  if (!total) h += '<div class="qempty">Brak zakończonych zleceń w tym okresie.</div>';
+  return h + '</div>';
+}
+function histOpen(k) { S.hist.open = S.hist.open === k ? null : k; render(); }
+
+// ---------------------------------------------------------------- MASZYNY (serwis: tylko kierownik i administrator)
+function machHtml() {
+  const edit = isBoss();
+  return `<div class="view"><div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><h2 style="flex:1">Maszyny</h2>
+    ${edit ? '<button class="btn" onclick="addMachine()">＋ Maszyna</button>' : ''}<a class="btn" href="agent/Kuna-Agent.zip" download style="text-decoration:none;color:inherit">⬇ Agent na komputer maszyny</a></div>
+    <div class="grid-m">${stationsSorted().map(st => {
+      const sv = st.service || {}, s = svcState(st), on = isOnline(st);
+      return `<div class="mbox"><h3><span class="dot ${on ? 'on' : ''}"></span>${esc(st.name)}<span class="grow"></span><span class="chip">${esc(KINDS[st.kind] || st.kind)}</span></h3>
+        <div class="kv">
+          <div><span>Komputer</span><b>${on ? 'włączony' : 'wyłączony'}</b><div class="tiny muted">${esc(st.host || '')} ${st.seenAt ? '· ' + ago(st.seenAt) : ''}</div></div>
+          <div><span>Folder zleceń</span><b class="tiny">${esc(st.watch || '—')}</b></div>
+          <div><span>Serwis</span><b>${sv.phone ? `<a href="tel:${esc(sv.phone.replace(/\s/g, ''))}">📞 ${esc(sv.phone)}</a>` : '—'}</b><div class="tiny muted">${esc(sv.company || '')}</div></div>
+          <div><span>Ostatni serwis</span><b>${esc(fmtDate(sv.last) || '—')}</b></div>
+          <div><span>Następny przegląd</span><b class="${s === 'late' ? 'due-soon' : ''}" style="${s === 'warn' ? 'color:var(--accent2)' : ''}">${esc(fmtDate(sv.next) || '—')}${s === 'late' ? ' ⚠ po terminie' : s === 'warn' ? ' · wkrótce' : ''}</b></div>
+          <div><span>Agent</span><b class="tiny">${st.agentVer ? 'wersja ' + esc(st.agentVer) : '—'}</b></div>
+        </div>
+        ${sv.notes ? `<div class="tiny" style="white-space:pre-wrap;margin-bottom:8px">${esc(sv.notes)}</div>` : ''}
+        <button class="btn btn-sm" onclick="machineDialog('${esc(st.id)}')">${edit ? '✎ Edytuj / wpisy serwisowe' : 'Szczegóły'}</button></div>`;
+    }).join('')}</div>
+    <div class="panel" style="margin-top:16px"><h3>Jak podłączyć komputer przy maszynie</h3><ol style="margin-left:18px;line-height:1.7">
+      <li>Pobierz <b>Agent na komputer maszyny</b> (przycisk wyżej) i rozpakuj np. do <code>C:\\Kuna</code>.</li>
+      <li>Uruchom <b>Instaluj.cmd</b> — wybierz maszynę z listy i folder, do którego trafiają pliki z CAD${TEST ? ' (zaznacz „piaskownica”)' : ''}.</li>
+      <li>Agent startuje sam przy każdym włączeniu komputera: melduje „komputer włączony”, pilnuje folderu i pokazuje okienko ▶ Play / ■ Stop.</li></ol></div></div>`;
+}
+function machineDialog(id) {
+  const st = stationById(id); if (!st) return;
+  const sv = st.service || {}, edit = isBoss(), log = sv.log || [];
+  const dis = edit ? '' : 'disabled';
+  const m = modal({ title: '🔧 ' + esc(st.name), body: `
+    <div class="row2"><div class="fld"><label>Nazwa</label><input id="md-name" value="${esc(st.name)}" ${dis}></div>
+      <div class="fld"><label>Rodzaj</label><select id="md-kind" ${dis}>${Object.entries(KINDS).map(([k, n]) => `<option value="${k}" ${st.kind === k ? 'selected' : ''}>${n}</option>`).join('')}</select></div></div>
+    <div class="row2"><div class="fld"><label>Telefon do serwisu</label><input id="md-phone" value="${esc(sv.phone || '')}" placeholder="np. 600 100 200" ${dis}></div>
+      <div class="fld"><label>Firma serwisowa / osoba</label><input id="md-company" value="${esc(sv.company || '')}" ${dis}></div></div>
+    <div class="row2"><div class="fld"><label>Kiedy był serwis</label><input id="md-last" type="date" value="${esc(sv.last || '')}" ${dis}></div>
+      <div class="fld"><label>Następny przegląd</label><input id="md-next" type="date" value="${esc(sv.next || '')}" ${dis}></div></div>
+    <div class="fld"><label>Notatki (model, nr seryjny, części…)</label><textarea id="md-notes" rows="3" ${dis}>${esc(sv.notes || '')}</textarea></div>
+    <h4 class="sec">Wpisy serwisowe</h4>
+    <div id="md-log">${log.length ? [...log].sort((a, b) => (b.date || '').localeCompare(a.date || '')).map(e => `<div class="log-e"><b>${esc(fmtDate(e.date))}</b>${esc(e.text)} <span class="tiny muted">· ${esc(userName(userById(e.by)))}</span></div>`).join('') : '<div class="tiny muted">brak</div>'}</div>
+    ${edit ? `<div style="display:flex;gap:8px;margin-top:8px"><input class="inp" id="md-ld" type="date" value="${new Date().toISOString().slice(0, 10)}"><input class="inp" id="md-lt" placeholder="co zrobiono, np. wymiana tarczy" style="flex:1"><button class="btn" id="md-ladd">Dodaj</button></div>` : ''}
+    <h4 class="sec">Komputer</h4><div class="tiny muted">${esc(st.host || 'agent jeszcze się nie zgłosił')} ${st.seenAt ? '· ostatnio ' + ago(st.seenAt) : ''} ${st.watch ? '<br>folder: ' + esc(st.watch) : ''}<br>identyfikator maszyny dla agenta: <b>${esc(st.id)}</b></div>`,
+    footer: edit ? `<div class="l">${isAdmin() && !DEFAULT_STATIONS.some(d => d.id === st.id) ? '<button class="btn btn-red" data-del>Usuń maszynę</button>' : ''}</div><button class="btn" data-c>Anuluj</button><button class="btn btn-solid" data-ok>Zapisz</button>` : '<button class="btn" data-c>Zamknij</button>' });
+  m.q('[data-c]').onclick = m.close;
+  if (!edit) return;
+  const collect = () => ({ name: $('md-name').value.trim() || st.name, kind: $('md-kind').value,
+    service: { ...sv, phone: $('md-phone').value.trim(), company: $('md-company').value.trim(), last: $('md-last').value, next: $('md-next').value, notes: $('md-notes').value } });
+  $('md-ladd').onclick = async () => {
+    const t = $('md-lt').value.trim(); if (!t) return;
+    const o = collect(); o.service.log = [...log, { date: $('md-ld').value, text: t, by: S.me.id }];
+    if (!o.service.last || $('md-ld').value > o.service.last) o.service.last = $('md-ld').value;
+    await db.collection(C_ST).doc(st.id).set(o, { merge: true }); m.close(); machineDialog(st.id); toast('Dodano wpis', 'success');
+  };
+  m.q('[data-ok]').onclick = async () => { await db.collection(C_ST).doc(st.id).set(collect(), { merge: true }); m.close(); toast('Zapisano', 'success'); };
+  const del = m.q('[data-del]'); if (del) del.onclick = async () => { if (!await confirmBox(`Usunąć maszynę <b>${esc(st.name)}</b>?`, 'Usuń')) return; await db.collection(C_ST).doc(st.id).delete(); m.close(); };
+}
+function addMachine() {
+  const m = modal({ title: 'Nowa maszyna', body: `<div class="row2"><div class="fld"><label>Nazwa *</label><input id="nm-name" placeholder="np. CNC 2"></div>
+    <div class="fld"><label>Rodzaj</label><select id="nm-kind">${Object.entries(KINDS).map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></div></div>`,
+    footer: '<button class="btn" data-c>Anuluj</button><button class="btn btn-solid" data-ok>Dodaj</button>' });
+  m.q('[data-c]').onclick = m.close;
+  m.q('[data-ok]').onclick = async () => {
+    const name = $('nm-name').value.trim(); if (!name) return;
+    const id = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'm' + Date.now();
+    if (stationById(id)) return toast('Taka maszyna już jest', 'error');
+    const order = Math.max(0, ...S.stations.map(s => s.order || 0)) + 1;
+    await db.collection(C_ST).doc(id).set({ name, kind: $('nm-kind').value, order, service: {} }); m.close();
+  };
+}
+
+// ---------------------------------------------------------------- LUDZIE (konta = konta INDEX)
+function peopleHtml() {
+  const list = S.users.filter(u => !u.viewer);
+  const ro = TEST ? 'disabled title="W piaskownicy konta są tylko do odczytu"' : '';
+  return `<div class="view"><h2 style="margin-bottom:12px">Ludzie</h2>
+    <div class="panel"><h3>Konta (wspólne z INDEX)</h3>
+    <table class="t people-edit"><thead><tr><th></th><th>Login</th><th>Imię</th><th class="c">Kuna</th><th>Funkcja</th><th>Nazwa w plikach</th><th class="c">Kierownik</th><th></th></tr></thead><tbody>
+    ${list.map(u => { const k = kunaOf(u); return `<tr data-u="${esc(u.id)}"><td>${avatarHtml(u)}</td><td><b>${esc(u.login)}</b></td><td>${esc(u.name || '')}</td>
+      <td class="c"><input type="checkbox" data-f="on" ${k.on || u.admin ? 'checked' : ''} ${u.admin ? 'disabled title="administrator ma zawsze dostęp"' : ''} ${ro}></td>
+      <td><select class="inp" data-f="role" ${ro}><option value="">—</option>${ROLES.map(([r, n]) => `<option value="${r}" ${roleOf(u) === r ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
+      <td><input class="inp" data-f="alias" value="${esc(k.alias || '')}" placeholder="np. YARO" style="width:110px" ${ro}></td>
+      <td class="c"><input type="checkbox" data-f="boss" ${k.boss ? 'checked' : ''} ${isAdmin() && !u.admin ? '' : 'disabled'} ${ro} title="${isAdmin() ? '' : 'Kierownika wyznacza administrator'}"></td>
+      <td><button class="btn btn-sm" onclick="savePerson('${esc(u.id)}')" ${ro}>Zapisz</button></td></tr>`; }).join('')}
+    </tbody></table>
+    <div class="tiny muted" style="margin-top:8px">„Nazwa w plikach” — jak dana osoba jest wpisana w plikach z CAD (np. <b>YARO</b> w „BIALA LAM. YARO”). Dzięki temu przy zleceniu widać jej awatar.</div></div>
+    <div class="panel people-edit"><h3>Nowe konto produkcji</h3>
+      <div class="row3"><div class="fld"><label>Login *</label><input id="np-login" placeholder="np. jarek" autocapitalize="off" ${ro}></div>
+        <div class="fld"><label>Hasło * (min. 6)</label><input id="np-pass" ${ro}></div>
+        <div class="fld"><label>Imię i nazwisko</label><input id="np-name" ${ro}></div></div>
+      <div class="row3"><div class="fld"><label>Funkcja</label><select id="np-role" ${ro}>${ROLES.map(([r, n]) => `<option value="${r}" ${r === 'panel' ? 'selected' : ''}>${n}</option>`).join('')}</select></div>
+        <div class="fld"><label>Nazwa w plikach</label><input id="np-alias" placeholder="np. YARO" ${ro}></div>
+        <div class="fld"><label>&nbsp;</label><button class="btn btn-solid" onclick="addPerson()" ${ro}>Dodaj konto</button></div></div>
+      <div class="tiny muted">Konto pojawi się też w INDEX (bez dostępu do stoisk). Login i hasło przekaż pracownikowi.</div></div></div>`;
+}
+async function savePerson(id) {
+  const tr = document.querySelector(`tr[data-u="${CSS.escape(id)}"]`), u = userById(id); if (!tr || !u) return;
+  const g = f => tr.querySelector(`[data-f="${f}"]`);
+  const k = { ...kunaOf(u), on: g('on').checked, role: g('role').value, alias: g('alias').value.trim().toUpperCase() };
+  if (isAdmin()) k.boss = g('boss').checked;
+  await db.collection(C_USERS).doc(id).set({ login: u.login, kuna: k }, { merge: true });
+  toast('Zapisano: ' + u.login, 'success');
+}
+async function addPerson() {
+  const login = $('np-login').value.trim(), pass = $('np-pass').value;
+  if (!/^[\w.\-]{2,30}$/.test(login)) return toast('Login: 2–30 znaków, litery bez ogonków, cyfry, kropka, myślnik', 'error', 4000);
+  const id = login.toLowerCase();
+  if (userById(id)) return toast('Taki login już istnieje', 'error');
+  if (pass.length < 6) return toast('Hasło: minimum 6 znaków', 'error');
+  await db.collection(C_USERS).doc(id).set({ login, name: $('np-name').value.trim(), company: 'POL-SERVICE Expo', admin: false,
+    color: USER_COLORS[S.users.length % USER_COLORS.length], passHash: await passHashOf(id, pass), createdAt: nowIso(), createdBy: S.me.id,
+    kuna: { on: true, boss: false, role: $('np-role').value, alias: $('np-alias').value.trim().toUpperCase() } });
+  ['np-login', 'np-pass', 'np-name', 'np-alias'].forEach(x => $(x).value = '');
+  toast(`Konto ${login} utworzone`, 'success');
+}
+</script>
+</body>
+</html>
