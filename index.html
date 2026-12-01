@@ -427,6 +427,8 @@ const canReorder = stId => { const st = stationById(stId); return isBoss() || (d
 const isOnline = st => !!st && !!st.seenAt && Date.now() - Date.parse(st.seenAt) < ONLINE_MS;
 // agent na tej maszynie słucha przycisków PLAY/STOP oryginalnego programu (Form AT4, InfoCAM…) — wtedy bez naszego Play
 const hooked = st => !!st && !!st.hook && isOnline(st);
+// operator maszyny (panelówka, CNC, lakiernia) — widzi tylko swoją kolejkę i to, co sam zrobił
+const isOperator = () => !!S.me && !isBoss() && ['panel', 'cnc', 'lak'].includes(roleOf(S.me));
 const canOperate = st => !!S.me && !!st && (isBoss() || roleOf(S.me) === st.kind);
 function svcState(st) {
   const n = st && st.service && st.service.next; if (!n) return '';
@@ -651,13 +653,14 @@ function userMenu(ev) {
 const VIEWS = () => {
   const v = [];
   if (['panel', 'cnc', 'lak'].includes(roleOf(S.me)) || (isBoss() && S.myStation)) v.push(['op', 'Moje stanowisko']);
+  if (isOperator()) return v;   // operator: tylko kolejka swojej maszyny i to, co zrobił
   v.push(['board', 'Przepływ'], ['hall', 'Hala'], ['hist', 'Historia'], ['mach', 'Maszyny']);
   if (isBoss()) v.push(['people', 'Ludzie']);
   return v;
 };
 const defaultView = () => ['panel', 'cnc', 'lak'].includes(roleOf(S.me)) ? 'op' : 'board';
 function go(v) {
-  if (!VIEWS().some(x => x[0] === v)) v = 'board';
+  if (!VIEWS().some(x => x[0] === v)) v = VIEWS()[0][0];
   S.view = v; if (v === 'hist') S.hist = null;
   render();
 }
@@ -700,7 +703,8 @@ const sideOn = () => S.side == null ? localStorage.getItem('KUNA_SIDE') !== '0' 
 function sideToggleAll() { S.side = !sideOn(); localStorage.setItem('KUNA_SIDE', S.side ? '1' : '0'); render(); }
 function sideToggle(id) { S.sideClosed.has(id) ? S.sideClosed.delete(id) : S.sideClosed.add(id); localStorage.setItem('KUNA_SIDE_CLOSED', JSON.stringify([...S.sideClosed])); render(); }
 function renderSide() {
-  const el = $('side'), show = sideOn() && !S.me.viewer;
+  const el = $('side'), show = sideOn() && !S.me.viewer && !isOperator();
+  $('side-btn').classList.toggle('hidden', isOperator());
   $('side-btn').style.borderColor = show ? '#dd6b20' : '';
   el.classList.toggle('hidden', !show);
   if (!show) return;
@@ -1223,7 +1227,7 @@ function jobDialog(id) {
     ${partRows ? `<h4 class="sec">Elementy</h4><table class="t"><thead><tr><th class="c">Poz.</th><th class="c">Wymiar (mm)</th><th class="c">Ilość</th><th>Okleina</th><th>Kod</th></tr></thead><tbody>${partRows}</tbody></table>` : ''}`;
   const can = st && canOperate(st) && j.active;
   const footer = `<div class="l">${boss && j.active ? `<button class="btn btn-red" data-a="del">Usuń</button><button class="btn" data-a="fin">✓ Zakończ całe</button>` : ''}${boss && j.active && j.status === 'run' ? '<button class="btn" data-a="back">↩ Do kolejki</button>' : ''}</div>
-    ${can && j.status === 'new' ? '<button class="btn" data-a="play" style="color:var(--green);border-color:#9ae6b4">▶ Play</button>' : ''}${can && j.status === 'run' ? '<button class="btn" data-a="stop" style="color:var(--red);border-color:#feb2b2">■ Stop</button>' : ''}
+    ${can && j.status === 'new' && (boss || (!hooked(st) && jobsAt(st.id, 'new')[0] === j)) ? '<button class="btn" data-a="play" style="color:var(--green);border-color:#9ae6b4">▶ Play</button>' : ''}${can && j.status === 'run' ? '<button class="btn" data-a="stop" style="color:var(--red);border-color:#feb2b2">■ Stop</button>' : ''}
     ${boss && j.active ? '<button class="btn btn-solid" data-a="save">Zapisz</button>' : '<button class="btn" data-x2>Zamknij</button>'}`;
   const m = modal({ title: esc(j.title), body, footer, wide: true });
   let newRoute = [...route];
@@ -1291,7 +1295,9 @@ function opHtml() {
   let st = stationById(S.myStation); if (!st || !list.includes(st)) st = list[0];
   const run = runningAt(st.id), queue = jobsAt(st.id, 'new'), next = queue[0];
   const mineRun = run && run.operator === S.me.id;
-  const done = stepsToday().filter(s => s.st === st.id).sort((a, b) => b.end.localeCompare(a.end));
+  const mineOnly = isOperator(), days = S.opDays || 1;
+  const done = (days > 1 ? opSteps(days) : stepsToday()).filter(s => s.st === st.id && (!mineOnly || s.op === S.me.id)).sort((a, b) => b.end.localeCompare(a.end));
+  const doneT = done.reduce((a, s) => a + (Date.parse(s.end) - Date.parse(s.start)), 0);
   return `<div class="view"><div class="op-wrap">
     <div class="op-top"><h2>${esc(st.name)}</h2>${list.length > 1 ? `<select class="inp" onchange="S.myStation=this.value;localStorage.setItem('KUNA_STATION',this.value);render()">${list.map(s => `<option value="${esc(s.id)}" ${s === st ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select>` : ''}
       <span class="chip ${isOnline(st) ? 'green' : ''}">${isOnline(st) ? '● komputer włączony' : '○ agent nie odpowiada'}</span></div>
@@ -1307,8 +1313,24 @@ function opHtml() {
     ${defcon() ? '<div class="defcon-bar" style="margin-top:14px">⚠ DEFCON — kierownik zdjął blokadę: sam ustalasz kolejność (przeciągnij zlecenie wyżej lub niżej). Następny PLAY uruchamia pierwsze z listy.</div>' : ''}
     <div class="row2" style="margin-top:16px;align-items:start">
       <div><div class="qhead"><span>${defcon() ? 'Kolejka — DEFCON: ustalasz sam' : 'Kolejka (kolejność ustala kierownik)'}</span><span>${queue.length}</span></div><div class="qlist" data-q="${esc(st.id)}">${queue.length ? queue.map((j, i) => jobCard(j, { n: i + 1 })).join('') : '<div class="qempty">pusto</div>'}</div></div>
-      <div><div class="qhead"><span>Zrobione dziś</span><span>${done.length}</span></div><div class="qlist">${done.length ? done.map(s => `<div class="jcard done" onclick="jobDialog('${esc(s.job.id)}')"><div class="t"><span class="nm">${esc(s.job.title)}</span><span class="tiny muted">${fmtTime(s.start)}–${fmtTime(s.end)}</span></div><div class="s"><span>${durTxt(Date.parse(s.end) - Date.parse(s.start))}</span><span>${esc(userName(userById(s.op)))}</span></div></div>`).join('') : '<div class="qempty">jeszcze nic</div>'}</div></div>
+      <div><div class="qhead"><span>${mineOnly ? 'Zrobione przeze mnie' : 'Zrobione na tej maszynie'}</span><span>${[[1, 'dziś'], [7, '7 dni'], [30, '30 dni']].map(([d, n]) => `<button class="btn btn-sm ${days === d ? 'btn-solid' : ''}" style="margin-left:4px" onclick="opDays(${d})">${n}</button>`).join('')}</span></div>
+        <div class="tiny muted" style="margin:-2px 2px 6px">${done.length} ${done.length === 1 ? 'zlecenie' : 'zleceń'} · ${durTxt(doneT)} pracy${days > 1 && !S.opHist ? ' · wczytuję…' : ''}</div>
+        <div class="qlist">${done.length ? done.map(s => `<div class="jcard done" onclick="jobDialog('${esc(s.job.id)}')"><div class="t"><span class="nm">${esc(s.job.title)}</span><span class="tiny muted">${days > 1 ? fmtDate(s.end).slice(0, 5) + ' ' : ''}${fmtTime(s.start)}–${fmtTime(s.end)}</span></div><div class="s"><span>${durTxt(Date.parse(s.end) - Date.parse(s.start))}</span><span>${esc(userName(userById(s.op)))}</span></div></div>`).join('') : '<div class="qempty">jeszcze nic</div>'}</div></div>
     </div></div></div>`;
+}
+// historia operatora: etapy z zakończonych zleceń (doneAt) + z tych, które poszły dalej i jeszcze trwają
+function opSteps(days) {
+  const from = dayStart(new Date(Date.now() - (days - 1) * 86400000)).toISOString(), out = [], seen = new Set();
+  [...S.jobs, ...S.doneToday, ...((S.opHist && S.opHist.jobs) || [])].forEach(j => { if (seen.has(j.id)) return; seen.add(j.id); (j.steps || []).forEach(s => { if (s.end >= from) out.push({ ...s, job: j }); }); });
+  return out;
+}
+async function opDays(d) {
+  S.opDays = d; render();
+  if (d <= 1 || (S.opHist && S.opHist.days >= d)) return;
+  const from = dayStart(new Date(Date.now() - (d - 1) * 86400000)).toISOString();
+  try { const s = await db.collection(C_JOBS).where('doneAt', '>=', from).get(); S.opHist = { days: d, jobs: s.docs.map(x => ({ id: x.id, ...x.data() })) }; }
+  catch (e) { toast('Błąd: ' + e.message, 'error'); }
+  render();
 }
 async function opPlay(stId) {
   const st = stationById(stId), next = jobsAt(stId, 'new')[0]; if (!next) return;
