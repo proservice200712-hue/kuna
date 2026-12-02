@@ -15,7 +15,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.2'
+$VER = '1.3'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -171,6 +171,10 @@ $script:seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $script:pending = @{}            # ścieżka → kiedy pierwszy raz zauważona
 $firstRun = -not (Test-Path -LiteralPath $SEEN_FILE)
 if (-not $firstRun) { foreach ($l in [IO.File]::ReadAllLines($SEEN_FILE)) { if ($l) { [void]$script:seen.Add($l) } } }
+# Liczą się tylko zlecenia od 2026-12-02 (wyzerowanie kolejek): starsze pliki w folderze nigdy nie stają się zleceniem,
+# także przy „importuj istniejące”. Plik skopiowany dziś ze starą datą zapisu ma nową datę utworzenia — też się liczy.
+$SINCE = New-Object DateTime 2026, 12, 2
+function IsOld($f) { $f.LastWriteTime -lt $SINCE -and $f.CreationTime -lt $SINCE }
 function FileKey($f) { '{0}|{1}|{2}' -f $f.FullName.ToLower(), $f.Length, $f.LastWriteTimeUtc.Ticks }
 function MarkSeen($f) { $k = FileKey $f; if ($script:seen.Add($k)) { Add-Content -LiteralPath $SEEN_FILE -Value $k -Encoding UTF8 } }
 function ListTxt {
@@ -191,6 +195,7 @@ function ScanFolder {
   foreach ($f in (ListTxt)) {
     $k = FileKey $f
     if ($script:seen.Contains($k)) { continue }
+    if (IsOld $f) { MarkSeen $f; continue }
     if (-not $script:pending.ContainsKey($k)) { $script:pending[$k] = $now; continue }   # poczekaj, aż plik się dopisze
     $age = ($now - $script:pending[$k]).TotalSeconds
     $needDat = $f.Extension -ieq '.txt'
