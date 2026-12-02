@@ -6,8 +6,11 @@ KUNA — agent na komputer przy maszynie
    - wybierz stanowisko: Panelówka, CNC, Lakiernia, Rysownik CAD albo Kierownik,
    - Kierownik nie musi instalować agenta — wystarczy strona KUNA; agent daje tylko
      „komputer włączony” na Hali i dymki na pulpicie,
-   - wskaż folder, do którego rysownik wysyła pliki na tę maszynę
-     (Rysownik CAD, Lakiernia, Kierownik: zostaw puste),
+   - Rysownik CAD: wskaż DWA osobne foldery — dla panelówki i dla CNC (mogą być sieciowe).
+     Każdy nowy plik trafia od razu do kolejki tej maszyny, także gdy na maszynie nie ma agenta,
+   - Panelówka / CNC: folder kolejki zostaw PUSTY, gdy rysownik wysyła przez swojego agenta
+     (podaj go tylko wtedy, gdy rysownik agenta nie ma),
+   - Lakiernia, Kierownik: zostaw puste,
    - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc),
    - panelówka i CNC: zaznacz „Start i Stop z programu maszyny” i wpisz nazwę programu
      (panelówka: Form AT4, CNC: InfoCAM Pro 5.1).

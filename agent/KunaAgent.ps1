@@ -2,6 +2,8 @@
 #  KUNA Agent — komputer przy maszynie (POL-SERVICE Expo)
 #  - co 30 s melduje w bazie „komputer włączony”
 #  - pilnuje folderu: nowy plik rozkroju (.txt + .txt_dat) = nowe zlecenie w kolejce
+#  - rysownik CAD: dwa foldery (panelówka, CNC) — plik trafia od razu do kolejki tej maszyny,
+#    także gdy na maszynie nie ma jeszcze agenta
 #  - nowe zlecenie na tę maszynę → okno z szefem „Do roboty!”
 #  - Start/Stop: przyciski PLAY/STOP oryginalnego programu maszyny (Form AT4, InfoCAM…)
 #    — agent raz „uczy się”, gdzie są, i potem sam je rozpoznaje; bez tego małe okienko ▶ Play / ■ Stop
@@ -15,7 +17,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.3'
+$VER = '1.4'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -25,7 +27,22 @@ $cfg = Get-Content -LiteralPath $Config -Raw -Encoding UTF8 | ConvertFrom-Json
 $STATION = [string]$cfg.station
 $WATCH = [string]$cfg.watch
 # rozszerzenia plików, które oznaczają nowe zlecenie (panelówka: .txt; CNC: wg programu, np. .mpr, .bpp, .nc)
-$EXTS = @((@(if ($cfg.ext) { [string]$cfg.ext } else { '.txt' }) -split '[,; ]+') | Where-Object { $_ } | ForEach-Object { '.' + $_.Trim().TrimStart('*').TrimStart('.').ToLower() })
+function ExtList([string]$s) { , @((@(if ($s) { $s } else { '.txt' }) -split '[,; ]+') | Where-Object { $_ } | ForEach-Object { '.' + $_.Trim().TrimStart('*').TrimStart('.').ToLower() }) }
+$EXTS = ExtList ([string]$cfg.ext)
+# pilnowane foldery: który folder → kolejka której maszyny. Rysownik CAD ma ich kilka (config `targets`),
+# komputer przy maszynie jeden (`watch`). Starsza instalacja rysownika z samym `watch` = folder panelówki.
+function LoadTargets($c) {
+  $list = New-Object System.Collections.ArrayList
+  $isCadCfg = ([string]$c.kind -eq 'cad') -or ([string]$c.station -match '^cad')
+  $src = if ($c.targets) { @($c.targets) } elseif ($c.watch) { @([pscustomobject]@{ station = $(if ($isCadCfg) { 'panel' } else { [string]$c.station }); name = $(if ($isCadCfg) { 'Panelówka' } else { [string]$c.name }); watch = [string]$c.watch; ext = [string]$c.ext }) } else { @() }
+  foreach ($x in $src) {
+    if (-not $x -or -not $x.watch -or -not $x.station) { continue }
+    [void]$list.Add([pscustomobject]@{ station = [string]$x.station; name = $(if ($x.name) { [string]$x.name } else { [string]$x.station }); watch = [string]$x.watch; exts = (ExtList ([string]$x.ext)) })
+  }
+  return , @($list)
+}
+$TARGETS = LoadTargets $cfg
+$WATCHES = (@($TARGETS | ForEach-Object { $_.watch }) -join ' ; ')
 $TEST = [bool]$cfg.test
 $PFX = if ($TEST) { 'zztest_kuna_' } else { 'kuna_' }
 $APIKEY = 'AIzaSyB5qDeta9NuJX0Ixy3NTK1UttjAdatpw5o'
@@ -163,14 +180,17 @@ if ($GATE -and ((($GATE + '\').StartsWith($WATCH.TrimEnd('\') + '\', [StringComp
 $GATE_SINCE = [DateTime]::MinValue
 if ($GATE -and $cfg.gate.since) { try { $GATE_SINCE = [DateTime]::Parse([string]$cfg.gate.since, $INV) } catch {} }
 $GATE_FILE = Join-Path $DATA ("gate-{0}{1}.txt" -f $STATION, $(if ($TEST) { '-test' } else { '' }))
-function RelOf([string]$full) {
-  $root = (Get-Item -LiteralPath $WATCH).FullName.TrimEnd('\')
+function RelOf([string]$full, [string]$dir = $WATCH) {
+  $root = (Get-Item -LiteralPath $dir).FullName.TrimEnd('\')
   if ($full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase)) { $full.Substring($root.Length + 1) } else { [IO.Path]::GetFileName($full) }
 }
 $script:seen = New-Object 'System.Collections.Generic.HashSet[string]'
 $script:pending = @{}            # ścieżka → kiedy pierwszy raz zauważona
 $firstRun = -not (Test-Path -LiteralPath $SEEN_FILE)
 if (-not $firstRun) { foreach ($l in [IO.File]::ReadAllLines($SEEN_FILE)) { if ($l) { [void]$script:seen.Add($l) } } }
+$DIRS_FILE = Join-Path $DATA ("folders-{0}{1}.txt" -f $STATION, $(if ($TEST) { '-test' } else { '' }))
+$script:dirs = New-Object 'System.Collections.Generic.HashSet[string]'
+if (-not $firstRun -and (Test-Path -LiteralPath $DIRS_FILE)) { foreach ($l in [IO.File]::ReadAllLines($DIRS_FILE)) { if ($l) { [void]$script:dirs.Add($l) } } }
 # Liczą się tylko zlecenia od 2026-12-02 (wyzerowanie kolejek): starsze pliki w folderze nigdy nie stają się zleceniem,
 # także przy „importuj istniejące”. Plik skopiowany dziś ze starą datą zapisu ma nową datę utworzenia — też się liczy.
 $SINCE = New-Object DateTime 2026, 12, 2
@@ -178,18 +198,35 @@ function IsOld($f) { $f.LastWriteTime -lt $SINCE -and $f.CreationTime -lt $SINCE
 function FileKey($f) { '{0}|{1}|{2}' -f $f.FullName.ToLower(), $f.Length, $f.LastWriteTimeUtc.Ticks }
 function MarkSeen($f) { $k = FileKey $f; if ($script:seen.Add($k)) { Add-Content -LiteralPath $SEEN_FILE -Value $k -Encoding UTF8 } }
 function ListTxt {
-  if (-not $WATCH -or -not (Test-Path -LiteralPath $WATCH)) { return , @() }
   # UWAGA: filtr *.txt w Windows łapie też .txt_dat — sprawdzamy rozszerzenie ręcznie
   # pomijamy folder _KUNA_odlozone (stare pliki zabrane z folderu programu maszyny)
-  return , @(Get-ChildItem -LiteralPath $WATCH -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $EXTS -contains $_.Extension.ToLower() -and $_.FullName -notlike "*\$PARK\*" })
+  $out = New-Object System.Collections.ArrayList
+  $had = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+  foreach ($tg in $TARGETS) {
+    if (-not (Test-Path -LiteralPath $tg.watch)) { continue }
+    foreach ($x in @(Get-ChildItem -LiteralPath $tg.watch -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $tg.exts -contains $_.Extension.ToLower() -and $_.FullName -notlike "*\$PARK\*" })) {
+      if ($had.Add($x.FullName)) { Add-Member -InputObject $x -NotePropertyName KunaTarget -NotePropertyValue $tg -Force; [void]$out.Add($x) }
+    }
+  }
+  return , @($out)
 }
-if ($firstRun) {
-  New-Item -ItemType File -Force -Path $SEEN_FILE | Out-Null
-  if (-not $cfg.importExisting) { foreach ($f in (ListTxt)) { MarkSeen $f } }
-  Log "pierwsze uruchomienie, folder: $WATCH"
+# folder widziany pierwszy raz (instalacja albo świeżo dodany): to, co już w nim leży, nie jest nowym zleceniem
+function InitFolders {
+  foreach ($tg in $TARGETS) {
+    $dk = $tg.watch.TrimEnd('\').ToLower()
+    if ($script:dirs.Contains($dk) -or -not (Test-Path -LiteralPath $tg.watch)) { continue }
+    $root = (Get-Item -LiteralPath $tg.watch).FullName.TrimEnd('\').ToLower() + '\'
+    $knownBefore = @($script:seen | Where-Object { $_.StartsWith($root) } | Select-Object -First 1).Count -gt 0     # aktualizacja ze starszej wersji
+    if (-not $knownBefore -and -not $cfg.importExisting) { foreach ($f in (ListTxt)) { if ($f.KunaTarget.watch -eq $tg.watch) { MarkSeen $f } } }
+    [void]$script:dirs.Add($dk); Add-Content -LiteralPath $DIRS_FILE -Value $dk -Encoding UTF8
+    Log "folder: $($tg.watch) -> $($tg.name)"
+  }
 }
+if ($firstRun) { New-Item -ItemType File -Force -Path $SEEN_FILE | Out-Null; Remove-Item -LiteralPath $DIRS_FILE -Force -ErrorAction SilentlyContinue }
+InitFolders
 
 function ScanFolder {
+  InitFolders
   $ready = New-Object System.Collections.ArrayList
   $now = Get-Date
   foreach ($f in (ListTxt)) {
@@ -203,7 +240,7 @@ function ScanFolder {
     if ($age -ge 4 -and ($hasDat -or $age -ge 25)) { [void]$ready.Add($f) }
   }
   if ($ready.Count -eq 0) { return }
-  $jobs = @(ActiveJobs)
+  $jobs = @(ActiveJobs -All)
   $groups = [ordered]@{}
   foreach ($f in $ready) {
     # rozkrój panelówki (.txt z PR_TAGLI) czytamy w całości; inne pliki (np. programy CNC) tylko z nazwy
@@ -212,17 +249,27 @@ function ScanFolder {
     if ($txt -notmatch 'PR_TAGLI') { $txt = ''; $dat = '' }
     $p = ParsePattern $txt
     # bez numeru zlecenia: pliki z jednego folderu = jedno zlecenie
-    $key = if ($p.nord) { $p.nord } elseif ($f.DirectoryName -ne (Get-Item -LiteralPath $WATCH).FullName) { 'dir:' + $f.DirectoryName } else { $f.FullName }
-    if (-not $groups.Contains($key)) { $groups[$key] = New-Object System.Collections.ArrayList }
-    [void]$groups[$key].Add([pscustomobject]@{ f = $f; p = $p; txt = $txt; dat = $dat })
+    $tg = $f.KunaTarget
+    $key = if ($p.nord) { $p.nord } elseif ($f.DirectoryName -ne (Get-Item -LiteralPath $tg.watch).FullName) { 'dir:' + $f.DirectoryName } else { $f.FullName }
+    $gk = $tg.station + '|' + $key
+    if (-not $groups.Contains($gk)) { $groups[$gk] = New-Object System.Collections.ArrayList }
+    [void]$groups[$gk].Add([pscustomobject]@{ f = $f; p = $p; txt = $txt; dat = $dat; key = $key; tg = $tg })
   }
-  foreach ($key in $groups.Keys) {
-    $g = $groups[$key]
-    $filesNew = @($g | ForEach-Object { [ordered]@{ name = $_.f.Name; folder = $_.f.Directory.Name; path = (RelOf $_.f.FullName); txt = $_.txt; dat = $_.dat; mtime = $_.f.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV) } })
+  foreach ($gk in $groups.Keys) {
+    $tg = $groups[$gk][0].tg; $key = $groups[$gk][0].key; $to = $tg.station
+    # ten sam plik jest już w zleceniu tej maszyny (np. wysłał go agent rysownika, a ten sam folder pilnuje agent maszyny) → bez dubla
+    $g = New-Object System.Collections.ArrayList
+    foreach ($x in $groups[$gk]) {
+      $mt = $x.f.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV)
+      $dup = @($jobs | Where-Object { $_.station -eq $to -and @($_.files | Where-Object { $_.name -eq $x.f.Name -and $_.mtime -eq $mt }).Count }).Count
+      if ($dup) { MarkSeen $x.f; $script:pending.Remove((FileKey $x.f)) } else { [void]$g.Add($x) }
+    }
+    if (-not $g.Count) { continue }
+    $filesNew = @($g | ForEach-Object { [ordered]@{ name = $_.f.Name; folder = $_.f.Directory.Name; path = (RelOf $_.f.FullName $_.tg.watch); txt = $_.txt; dat = $_.dat; mtime = $_.f.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV) } })
     $p0 = $g[0].p
     # to samo zlecenie wciąż czeka w kolejce → dopisz pliki
     $same = $null
-    if ($p0.nord) { $same = @($jobs | Where-Object { $_.nord -eq $p0.nord -and $_.status -eq 'new' }) | Select-Object -First 1 }
+    if ($p0.nord) { $same = @($jobs | Where-Object { $_.station -eq $to -and $_.nord -eq $p0.nord -and $_.status -eq 'new' }) | Select-Object -First 1 }
     $all = New-Object System.Collections.ArrayList
     if ($same -and $same.files) { foreach ($x in $same.files) { if (-not ($filesNew | Where-Object { $_.name -eq $x.name })) { [void]$all.Add($x) } } }
     foreach ($x in $filesNew) { [void]$all.Add($x) }
@@ -238,12 +285,13 @@ function ScanFolder {
         SetDoc "${PFX}jobs" $same.id $sum -Merge
         Log "dopisano $($g.Count) plik(ów) do $title"
       } else {
-        $doc = [ordered]@{ station = $STATION; route = @($STATION); status = 'new'; active = $true; order = (EpochMs); createdAt = (NowIso)
+        $doc = [ordered]@{ station = $to; route = @($to); status = 'new'; active = $true; order = (EpochMs); createdAt = (NowIso)
           by = "agent:$env:COMPUTERNAME"; steps = @(); ann = ''; title = $title; nord = $p0.nord; mater = $p0.mater; comm = $p0.comm
           exec = (ExecOf $p0.mater $g[0].f.Directory.Name); note = '' }
         foreach ($k in $sum.Keys) { $doc[$k] = $sum[$k] }
         SetDoc "${PFX}jobs" (NewId) $doc
-        Log "nowe zlecenie $title ($($g.Count) plik(ów))"
+        Log "nowe zlecenie $title ($($g.Count) plik(ów)) -> $($tg.name)"
+        if ($to -ne $STATION) { try { $tray.ShowBalloonTip(4000, 'KUNA — wysłane', "$title → $($tg.name)", 'Info') } catch {} }
       }
       foreach ($x in $g) { MarkSeen $x.f; $script:pending.Remove((FileKey $x.f)) }
     } catch { Log "błąd zapisu zlecenia ${title}: $($_.Exception.Message)" }
@@ -352,7 +400,7 @@ function QueueJobs { @($script:jobs | Where-Object { $_.status -eq 'new' } | Sor
 
 function Heartbeat([switch]$Off) {
   try {
-    SetDoc "${PFX}stations" $STATION ([ordered]@{ seenAt = $(if ($Off) { '' } else { NowIso }); host = $env:COMPUTERNAME; agentVer = $VER; watch = $WATCH; operator = $script:operator
+    SetDoc "${PFX}stations" $STATION ([ordered]@{ seenAt = $(if ($Off) { '' } else { NowIso }); host = $env:COMPUTERNAME; agentVer = $VER; watch = $WATCHES; operator = $script:operator
         hook = (Hooked); prog = $(if (HookWanted) { [string]$cfg.hook.prog } else { '' }); hookProc = $(if (Hooked) { [string]$cfg.hook.play.proc } else { '' }); gate = [bool]$GATE; gateOut = $GATE }) -Merge
     $script:online = $true
   } catch { $script:online = $false; Log "heartbeat: $($_.Exception.Message)" }
@@ -933,12 +981,12 @@ function Tick {
   }
   if ($script:tick % 30 -eq 0) { Heartbeat }
   if ($script:tick % 300 -eq 0) { try { $script:users = @(LoadUsers) } catch {}; EnsureStation; $script:pnames = @{}; if ($isBossPc) { try { $script:stList = @(LoadStations) } catch {} } }
-  if ($script:tick % 5 -eq 0 -and $WATCH) { try { ScanFolder } catch { Log "folder: $($_.Exception.Message)" } }
+  if ($script:tick % 5 -eq 0 -and $TARGETS.Count) { try { ScanFolder } catch { Log "folder: $($_.Exception.Message)" } }
   if ($script:tick % 4 -eq 0) { Poll }
 }
 
 # ------------------------------------------------------------ start
-Log "start agenta $VER (test=$TEST, folder=$WATCH, rodzaj=$(Kind), program=$(if (HookWanted) { ProgName } else { '-' }))"
+Log "start agenta $VER (test=$TEST, folder=$WATCHES, rodzaj=$(Kind), program=$(if (HookWanted) { ProgName } else { '-' }))"
 try { $script:users = @(LoadUsers) } catch { Log "użytkownicy: $($_.Exception.Message)" }
 if ($isBossPc) { try { $script:stList = @(LoadStations) } catch { Log "maszyny: $($_.Exception.Message)" } }
 Heartbeat
