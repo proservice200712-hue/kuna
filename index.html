@@ -375,9 +375,9 @@ const AGENT_VER_MIN = 1;
 
 // konta „na sztywno” — jak w INDEX (hasze haseł z INDEX)
 const SEED_USERS = [
-  { id: 'kg', login: 'KG', name: 'Krzysztof', company: 'POL-SERVICE Expo', admin: true, color: '#38a169',
+  { id: 'kg', login: 'KG', name: 'Krzysztof', company: 'POL-SERVICE Expo', admin: true, color: '#38a169', ax: 'KG', archx: true,
     passHash: 'a7f92b0888667e855055b8f88e2b1b63ea5aac30d5cabac6ed1711926a100575' },
-  { id: 'dm', login: 'DM', name: 'Dima', company: 'POL-SERVICE Expo', admin: true, color: '#3182ce',
+  { id: 'dm', login: 'DM', name: 'Dima', company: 'POL-SERVICE Expo', admin: true, color: '#3182ce', ax: 'DM', archx: true,
     passHash: '569a11f08559908735f8b8a9ab0fb04e9eeafde4dc1307af1813de954888f146' },
   { id: 'gesuto', login: 'Gesuto', name: 'Gesuto', company: 'Podgląd', viewer: true, color: '#718096' },
 ];
@@ -1634,7 +1634,7 @@ function peopleHtml() {
       <td><select class="inp" data-f="role" ${ro}><option value="">—</option>${ROLES.map(([r, n]) => `<option value="${r}" ${roleOf(u) === r ? 'selected' : ''}>${n}</option>`).join('')}</select></td>
       <td><input class="inp" data-f="alias" value="${esc(k.alias || '')}" placeholder="np. YARO" style="width:110px" ${ro}></td>
       <td class="c"><input type="checkbox" data-f="boss" ${k.boss ? 'checked' : ''} ${isAdmin() && !u.admin ? '' : 'disabled'} ${ro} title="${isAdmin() ? '' : 'Kierownika wyznacza administrator'}"></td>
-      <td class="c"><input type="checkbox" data-f="archx" ${u.archx ? 'checked' : ''} ${isAdmin() ? '' : 'disabled'} ${ro} title="${isAdmin() ? 'Ikona Archiwum X w nagłówku' : 'Dostęp daje administrator'}"></td>
+      <td class="c"><input type="checkbox" data-f="archx" ${u.archx ? 'checked' : ''} ${isAdmin() && u.ax ? '' : 'disabled'} ${ro} title="${!isAdmin() ? 'Dostęp daje administrator' : u.ax ? 'Dostęp do Archiwum X (skrót ' + esc(u.ax) + ')' : 'Najpierw nadaj skrót Archiwum X w INDEX → Użytkownicy → Funkcje'}"></td>
       <td><button class="btn btn-sm" onclick="savePerson('${esc(u.id)}')" ${ro}>Zapisz</button></td></tr>`; }).join('')}
     </tbody></table>
     <div class="tiny muted" style="margin-top:8px">„Nazwa w plikach” — jak dana osoba jest wpisana w plikach z CAD (np. <b>YARO</b> w „BIALA LAM. YARO”). Dzięki temu przy zleceniu widać jej awatar.</div></div>
