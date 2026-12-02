@@ -4,25 +4,27 @@ KUNA — agent na komputer przy maszynie
 1. Rozpakuj cały folder np. do C:\Kuna (nie zostawiaj w Pobranych).
 2. Uruchom Instaluj.cmd:
    - wybierz stanowisko: Panelówka, CNC, Lakiernia, Rysownik CAD albo Kierownik,
+   - Kierownik nie musi instalować agenta — wystarczy strona KUNA; agent daje tylko
+     „komputer włączony” na Hali i dymki na pulpicie,
    - wskaż folder, do którego rysownik wysyła pliki na tę maszynę
      (Rysownik CAD, Lakiernia, Kierownik: zostaw puste),
    - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc),
    - panelówka i CNC: zaznacz „Start i Stop z programu maszyny” i wpisz nazwę programu
      (panelówka: Form AT4, CNC: InfoCAM Pro 5.1).
-   - panelówka i CNC: „Wymuszaj kolejność” + folder programu maszyny (np. C:\Kuna\DoCiecia):
-     rysownik wysyła pliki do folderu kolejki, a w folderze programu agent trzyma TYLKO
-     bieżące zlecenie (następne pojawi się po STOP). W Form AT4 / InfoCAM ustaw otwieranie
-     plików z folderu programu. Pliki wrzucone prosto do folderu programu agent przenosi
-     do kolejki; stare pliki odkłada do folderu kolejki\_KUNA_odlozone.
 3. Start i Stop z programu maszyny:
    - po instalacji pojawi się okienko „połączenie z programem maszyny”,
    - kliknij raz PLAY, a potem STOP w programie maszyny (jak przy zwykłej pracy) i „Zapisz”,
    - od tej pory KUNA sama widzi start i koniec pracy; w okienku KUNA nie ma już przycisku Play,
    - zmiana miejsca przycisków (nowa wersja programu): ikona „K” → „Naucz przyciski PLAY / STOP…”.
+   - kolejność: operator widzi wszystkie pliki w folderze, ale robi zlecenia po kolei. Gdy uruchomi
+     inne zlecenie niż pierwsze w kolejce, KUNA daje alarm u kierownika i administratora
+     (rozpoznaje plik po tytule okna programu albo po ostatnio otwartym pliku).
+     Przy DEFCON 1 alarmu nie ma — operator sam ustala kolejność.
 4. Gotowe. Agent startuje sam po włączeniu komputera.
    - małe okienko w prawym dolnym rogu: kto pracuje, następne zlecenie, czas pracy,
-   - DEFCON (kierownik zdjął blokadę): w okienku lista kolejki i strzałki ▲▼ — operator sam ustala kolejność,
-   - Kierownik: tylko ikona „K” — komputer zgłoszony jako włączony, dymki o starcie i końcu prac,
+   - DEFCON 1 (kierownik zdjął blokadę): w okienku lista kolejki i strzałki ▲▼ — operator sam ustala kolejność,
+   - Kierownik: tylko ikona „K” — komputer zgłoszony jako włączony, dymki o starcie i końcu prac
+     oraz alarmy o zleceniach poza kolejnością,
      dwuklik w „K” otwiera panel KUNA,
    - ikona „K” przy zegarze: pokaż okienko, otwórz Kuna w przeglądarce, zakończ.
 5. Odinstalowanie: Instaluj.cmd → Odinstaluj.

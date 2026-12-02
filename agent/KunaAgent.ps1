@@ -5,7 +5,8 @@
 #  - nowe zlecenie na tę maszynę → okno z szefem „Do roboty!”
 #  - Start/Stop: przyciski PLAY/STOP oryginalnego programu maszyny (Form AT4, InfoCAM…)
 #    — agent raz „uczy się”, gdzie są, i potem sam je rozpoznaje; bez tego małe okienko ▶ Play / ■ Stop
-#  - DEFCON (kierownik zdjął blokadę): operator sam ustala kolejność w okienku
+#  - PLAY innego zlecenia niż pierwsze w kolejce → alarm u kierownika i administratora
+#  - DEFCON 1 (kierownik zdjął blokadę): operator sam ustala kolejność w okienku
 #  - stanowisko „Kierownik”: tylko „komputer włączony” + dymki o starcie i końcu prac
 #  Konfiguracja: config.json obok skryptu (robi ją Instaluj.cmd)
 # =====================================================================
@@ -14,7 +15,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.1'
+$VER = '1.2'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -153,7 +154,9 @@ function DueOf([string]$dat) {
 
 $PARK = '_KUNA_odlozone'
 # wymuszona kolejność: program maszyny (Form AT4, InfoCAM) otwiera pliki z osobnego folderu, w którym agent trzyma TYLKO bieżące zlecenie
-$GATE = if ($cfg.gate -and $cfg.gate.on -and $cfg.gate.out -and $WATCH) { ([string]$cfg.gate.out).TrimEnd('\') } else { '' }
+# folder programu z jednym zleceniem — WYŁĄCZONE (decyzja 2026-12-02): operator widzi wszystkie pliki,
+# a uruchomienie zlecenia poza kolejnością daje alarm u kierownika (Alarm / WhichJob)
+$GATE = ''
 if ($GATE -and ((($GATE + '\').StartsWith($WATCH.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) -or (($WATCH.TrimEnd('\') + '\').StartsWith($GATE + '\', [StringComparison]::OrdinalIgnoreCase)))) {
   Log "folder programu nie może być w folderze kolejki (ani odwrotnie) — wymuszanie kolejności wyłączone"; $GATE = ''
 }
@@ -365,7 +368,37 @@ function StName { if ($script:stDoc -and $script:stDoc.name) { [string]$script:s
 function StartJob($j) {
   if (RunJob) { return }
   SetDoc "${PFX}jobs" $j.id ([ordered]@{ status = 'run'; startedAt = (NowIso); operator = $script:operator; ann = $STATION }) -Merge
+  $script:lastMark = Get-Date
   Log "PLAY $($j.title) ($script:operator)"
+}
+# ------------------------------------------------------------ które zlecenie naprawdę ruszyło (PLAY z programu maszyny)
+# 1) tytuł okna programu (np. „Form AT4 - 02307.txt”) zawiera nazwę pliku albo numer zlecenia,
+# 2) plik z kolejki otwarty niedawno w programie (Windows zapisuje go w „Ostatnich” — %APPDATA%\Microsoft\Windows\Recent).
+# Nie da się rozpoznać → zakładamy pierwsze z kolejki (bez alarmu).
+$script:lastMark = (Get-Date).AddHours(-3); $script:playTitle = ''
+function JobFileNames($j) { @(@($j.files) | Where-Object { $_ -and $_.name -and ([string]$_.name) -notmatch '_dat$' } | ForEach-Object { [string]$_.name }) }
+function WhichJob($q) {
+  $title = [string]$script:playTitle
+  Log ("PLAY z programu — tytuł okna: '{0}'" -f $title)
+  if ($title) {
+    foreach ($j in $q) { foreach ($n in (JobFileNames $j)) { $b = [IO.Path]::GetFileNameWithoutExtension($n); if ($b.Length -ge 3 -and $title.IndexOf($b, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return @{ job = $j; how = 'tytuł okna programu'; file = $n } } } }
+    foreach ($j in $q) { $nr = (([string]$j.nord) -split '\\')[0]; if ($nr.Length -ge 5 -and $title.Contains($nr)) { return @{ job = $j; how = 'tytuł okna programu'; file = '' } } }
+  }
+  try {
+    $rec = [Environment]::GetFolderPath('Recent')
+    $lnks = @(Get-ChildItem -LiteralPath $rec -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -gt $script:lastMark } | Sort-Object LastWriteTime -Descending | Select-Object -First 30)
+    foreach ($l in $lnks) {
+      $nm = [IO.Path]::GetFileNameWithoutExtension($l.Name)
+      foreach ($j in $q) { foreach ($n in (JobFileNames $j)) { if ($nm -ieq $n -or $nm -ieq [IO.Path]::GetFileNameWithoutExtension($n)) { Log "PLAY z programu — ostatnio otwarty plik: $nm"; return @{ job = $j; how = 'ostatnio otwarty plik'; file = $n } } } }
+    }
+  } catch {}
+  return $null
+}
+function Alarm($exp, $got, [string]$how, [string]$file) {
+  Log "ALARM: $($got.title) zamiast $($exp.title) ($how)"
+  try { SetDoc "${PFX}alerts" (NewId) ([ordered]@{ at = (NowIso); station = $STATION; stName = (StName); op = $script:operator; expId = [string]$exp.id; expTitle = [string]$exp.title
+      gotId = [string]$got.id; gotTitle = [string]$got.title; file = $file; how = $how; seen = $false }) } catch { Log "alarm: $($_.Exception.Message)" }
+  $tray.ShowBalloonTip(8000, 'KUNA — poza kolejnością!', "Uruchomiono $($got.title), a pierwsze w kolejce jest $($exp.title). Kierownik dostał alarm.", 'Warning')
 }
 function StopJob($j) {
   $now = NowIso
@@ -540,7 +573,7 @@ $lblHook.Font = New-Object Drawing.Font($FONT, 10, [Drawing.FontStyle]::Bold); $
 # DEFCON: lista kolejki + ▲▼ (tylko gdy kierownik zdjął blokadę)
 $H_NORMAL = 236; $H_DEFCON = 396
 $lblDef = New-Object Windows.Forms.Label; $lblDef.Location = New-Object Drawing.Point(12, 196); $lblDef.Size = New-Object Drawing.Size(372, 20)
-$lblDef.Font = New-Object Drawing.Font($FONT, 9, [Drawing.FontStyle]::Bold); $lblDef.ForeColor = $cRed; $lblDef.Text = '⚠ DEFCON — sam ustalasz kolejność: zaznacz i przesuń ▲▼'
+$lblDef.Font = New-Object Drawing.Font($FONT, 9, [Drawing.FontStyle]::Bold); $lblDef.ForeColor = $cRed; $lblDef.Text = '⚠ DEFCON 1 — sam ustalasz kolejność: zaznacz i przesuń ▲▼'
 $lst = New-Object Windows.Forms.ListBox; $lst.Location = New-Object Drawing.Point(12, 218); $lst.Size = New-Object Drawing.Size(300, 132); $lst.Font = New-Object Drawing.Font($FONT, 10)
 $lst.IntegralHeight = $false
 $bUp = New-Object Windows.Forms.Button; $bUp.Text = '▲'; $bUp.Location = New-Object Drawing.Point(318, 218); $bUp.Size = New-Object Drawing.Size(66, 62); $bUp.Font = New-Object Drawing.Font($FONT, 16, [Drawing.FontStyle]::Bold)
@@ -704,9 +737,12 @@ function DoPlay([switch]$Auto) {
   try {
     $script:jobs = @(ActiveJobs); $q = @(QueueJobs)
     if (-not (RunJob) -and $q.Count) {
-      StartJob $q[0]
+      $pick = $q[0]; $m = $null
+      if ($Auto) { $m = WhichJob $q; if ($m) { $pick = $m.job } }
+      StartJob $pick
+      if ($pick.id -ne $q[0].id -and -not $script:defcon) { Alarm $q[0] $pick $m.how $m.file }
       $script:jobs = @(ActiveJobs); GateSafe
-      if ($Auto -and $ops.Count -and -not $script:operator) { $form.Show(); $tray.ShowBalloonTip(6000, 'KUNA — kto pracuje?', "Ruszyło: $($q[0].title). Wybierz w okienku KUNA, kto pracuje.", 'Info') }
+      if ($Auto -and $ops.Count -and -not $script:operator) { $form.Show(); $tray.ShowBalloonTip(6000, 'KUNA — kto pracuje?', "Ruszyło: $($pick.title). Wybierz w okienku KUNA, kto pracuje.", 'Info') }
     }
     $script:jobs = @(ActiveJobs)
   } catch { NetErr $_.Exception.Message -Auto:$Auto }
@@ -729,7 +765,7 @@ function MoveSel([int]$d) {
   if ($d -lt 0) { $b = OrderOf $q[$k]; $new = if ($k -gt 0) { ((OrderOf $q[$k - 1]) + $b) / 2 } else { $b - 1000 } }
   else { $a = OrderOf $q[$k]; $new = if ($k + 1 -lt $q.Count) { ($a + (OrderOf $q[$k + 1])) / 2 } else { $a + 1000 } }
   $script:selJob = [string]$q[$i].id
-  try { SetDoc "${PFX}jobs" $q[$i].id ([ordered]@{ order = [double]$new }) -Merge; $script:jobs = @(ActiveJobs); Log "DEFCON: $($q[$i].title) → poz. $($k + 1)" } catch { NetErr $_.Exception.Message }
+  try { SetDoc "${PFX}jobs" $q[$i].id ([ordered]@{ order = [double]$new }) -Merge; $script:jobs = @(ActiveJobs); Log "DEFCON 1: $($q[$i].title) → poz. $($k + 1)" } catch { NetErr $_.Exception.Message }
   Refresh-UI
 }
 $bUp.add_Click({ try { MoveSel -1 } catch { Log ("defcon: {0}" -f $_.Exception.Message) } })
@@ -753,8 +789,8 @@ function HookTick {
     if ($run -and ($isStop -or -not $cfg.hook.stop)) {
       # STOP (albo PLAY, gdy program nie ma osobnego STOP i ten sam przycisk przełącza) → koniec pracy; bez STOP: PLAY = koniec poprzedniej i start następnej
       DoStop -Auto
-      if ($isPlay -and -not $cfg.hook.stop) { DoPlay -Auto }
-    } elseif (-not $run -and $isPlay) { DoPlay -Auto }
+      if ($isPlay -and -not $cfg.hook.stop) { $script:playTitle = [string]$e.Title; DoPlay -Auto }
+    } elseif (-not $run -and $isPlay) { $script:playTitle = [string]$e.Title; DoPlay -Auto }
   }
 }
 
@@ -824,7 +860,21 @@ function LearnSave {
 
 # --- komputer kierownika: dymki o tym, co dzieje się na maszynach
 function StNameOf([string]$id) { $s = $script:stList | Where-Object { $_.id -eq $id } | Select-Object -First 1; if ($s -and $s.name) { [string]$s.name } else { $id } }
+$script:alertSeen = $null
+function BossAlerts {
+  $q = @{ structuredQuery = @{ from = @(@{ collectionId = "${PFX}alerts" }); where = @{ fieldFilter = @{ field = @{ fieldPath = 'seen' }; op = 'EQUAL'; value = @{ booleanValue = $false } } } } }
+  $list = @(foreach ($x in @(Fs 'POST' ':runQuery' $q)) { if ($x.document) { DocFrom $x.document } })
+  $first = $null -eq $script:alertSeen
+  if ($first) { $script:alertSeen = New-Object 'System.Collections.Generic.HashSet[string]' }
+  foreach ($a in $list) {
+    if ($script:alertSeen.Add([string]$a.id) -and -not $first) {
+      $tray.ShowBalloonTip(10000, 'KUNA — poza kolejnością!', ('{0}: {1} uruchomił {2}, a pierwsze w kolejce było {3}' -f $a.stName, (NameOf $a.op), $a.gotTitle, $a.expTitle), 'Warning')
+      [System.Media.SystemSounds]::Exclamation.Play(); Log "alarm u kierownika: $($a.gotTitle) zamiast $($a.expTitle)"
+    }
+  }
+}
 function BossPoll {
+  try { BossAlerts } catch { Log "alarmy: $($_.Exception.Message)" }
   try {
     $all = @(ActiveJobs -All); $script:online = $true
     $cur = @{}; foreach ($j in $all) { $cur[[string]$j.id] = $j }
