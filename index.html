@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>KUNA — POL-SERVICE Expo</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23dd6b20'/%3E%3Ctext x='16' y='23' font-family='Segoe UI,Arial' font-weight='800' font-size='20' fill='%23fff' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%233182ce'/%3E%3Ctext x='16' y='23' font-family='Segoe UI,Arial' font-weight='800' font-size='20' fill='%23fff' text-anchor='middle'%3EK%3C/text%3E%3C/svg%3E">
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
 <style>
@@ -25,11 +25,11 @@
   .hdr-logo { height: 30px; max-width: 190px; object-fit: contain; cursor: pointer; }
   /* przełącznik aplikacji jak w INDEX: INDEX (przygaszony, klik = przejście) · KUNA (aktywna) */
   .app-t { font-weight: 900; letter-spacing: 3px; font-size: 1.15rem; cursor: pointer; user-select: none; white-space: nowrap; }
-  .app-t .g { color: #67b437; } .app-t .o { color: #dd6b20; }
+  .app-t .g { color: #67b437; } .app-t .o { color: #3182ce; }
   .app-t.dim { opacity: .4; transition: opacity .15s; }
   .app-t.dim:hover { opacity: 1; }
   .logo { display: flex; align-items: center; gap: 9px; font-weight: 800; letter-spacing: 3px; font-size: 1.15rem; cursor: pointer; user-select: none; }
-  .logo .k { width: 30px; height: 30px; background: var(--accent); display: grid; place-items: center; letter-spacing: 0; font-size: 1.05rem; }
+  .logo .k { width: 30px; height: 30px; background: var(--blue); display: grid; place-items: center; letter-spacing: 0; font-size: 1.05rem; }
   .logo small { font-weight: 500; letter-spacing: .5px; font-size: .72rem; color: var(--mid); }
   nav { display: flex; gap: 2px; margin-left: 10px; }
   nav button { background: none; border: 0; color: #cbd5e0; padding: 17px 14px 15px; cursor: pointer; font-weight: 600; border-bottom: 3px solid transparent; }
@@ -136,7 +136,7 @@
   #screen-login { position: fixed; inset: 0; background: var(--dark); display: flex; align-items: center; justify-content: center; z-index: 50; }
   .login-box { background: #fff; width: 420px; max-width: 94vw; padding: 30px 30px 24px; }
   .login-box h1 { display: flex; align-items: center; gap: 12px; font-size: 1.5rem; letter-spacing: 4px; margin-bottom: 4px; }
-  .login-box h1 .k { width: 40px; height: 40px; background: var(--accent); color: #fff; display: grid; place-items: center; letter-spacing: 0; }
+  .login-box h1 .k { width: 40px; height: 40px; background: var(--blue); color: #fff; display: grid; place-items: center; letter-spacing: 0; }
   .login-box p { color: var(--gray); margin-bottom: 18px; font-size: .85rem; }
   .hdr-clock { white-space: nowrap; }
 
@@ -1571,10 +1571,11 @@ function machHtml() {
         <button class="btn btn-sm" onclick="machineDialog('${esc(st.id)}')">${edit ? '✎ Edytuj / wpisy serwisowe' : 'Szczegóły'}</button></div>`;
     }).join('')}</div>
     <div class="panel" style="margin-top:16px"><h3>Jak podłączyć komputer przy maszynie</h3><ol style="margin-left:18px;line-height:1.7">
-      <li>Pobierz <b>Agent na komputer maszyny</b> (przycisk wyżej) i rozpakuj np. do <code>C:\\Kuna</code>.</li>
+      <li>Pobierz <b>Agent na komputer maszyny</b> (przycisk wyżej) i rozpakuj (instalator sam skopiuje agenta na dysk komputera).</li>
       <li>Uruchom <b>Instaluj.cmd</b> — wybierz maszynę z listy i folder, do którego trafiają pliki z CAD${TEST ? ' (zaznacz „piaskownica”)' : ''}.</li>
       <li>Przy panelówce i CNC zaznacz <b>„Start i Stop z programu maszyny”</b> (Form AT4 / InfoCAM) — po instalacji agent poprosi, żeby raz kliknąć PLAY, a potem STOP w tym programie, i od tej pory sam je rozpoznaje (bez przycisku Play w okienku KUNA).</li>
       <li>Na komputerze kierownika wybierz <b>Kierownik</b> — wtedy widać, czy jest włączony, a w rogu ekranu pokazują się dymki o starcie i końcu prac.</li>
+      <li>Przy panelówce i CNC wskaż folder <b>„Gotowe”</b> — po STOP pliki zlecenia same tam przejdą.</li>
       <li>Agent startuje sam przy każdym włączeniu komputera: melduje „komputer włączony” i pilnuje folderu.</li></ol></div></div>`;
 }
 function machineDialog(id) {

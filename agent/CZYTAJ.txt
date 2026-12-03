@@ -1,7 +1,8 @@
 KUNA — agent na komputer przy maszynie
 ======================================
 
-1. Rozpakuj cały folder np. do C:\Kuna (nie zostawiaj w Pobranych).
+1. Rozpakuj cały folder gdziekolwiek (może być z pendrive'a). Instalator sam kopiuje
+   agenta na dysk komputera (%LOCALAPPDATA%\KunaAgent) — rozpakowany folder można potem usunąć.
 2. Uruchom Instaluj.cmd:
    - wybierz stanowisko: Panelówka, CNC, Lakiernia, Rysownik CAD albo Kierownik,
    - Kierownik nie musi instalować agenta — wystarczy strona KUNA; agent daje tylko
@@ -14,6 +15,11 @@ KUNA — agent na komputer przy maszynie
    - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc),
    - panelówka i CNC: zaznacz „Start i Stop z programu maszyny” i wpisz nazwę programu
      (panelówka: Form AT4, CNC: InfoCAM Pro 5.1).
+   - panelówka / CNC: „Po STOP przenieś pliki zlecenia do folderu Gotowe” — wskaż folder,
+     w którym leżą pliki (na panelówce np. C:\F4Classic\Prog) i folder Gotowe. Po STOP
+     pliki zlecenia (.txt razem z .txt_dat) same tam przechodzą; nic nie jest nadpisywane.
+     Folder Gotowe wewnątrz folderu z plikami musi mieć nazwę „Gotowe”.
+     WAŻNE: wersję 1.5 trzeba zainstalować także u rysownika.
 3. Start i Stop z programu maszyny:
    - po instalacji pojawi się okienko „połączenie z programem maszyny”,
    - kliknij raz PLAY, a potem STOP w programie maszyny (jak przy zwykłej pracy) i „Zapisz”,

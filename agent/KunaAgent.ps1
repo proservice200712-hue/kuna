@@ -8,6 +8,7 @@
 #  - Start/Stop: przyciski PLAY/STOP oryginalnego programu maszyny (Form AT4, InfoCAM…)
 #    — agent raz „uczy się”, gdzie są, i potem sam je rozpoznaje; bez tego małe okienko ▶ Play / ■ Stop
 #  - PLAY innego zlecenia niż pierwsze w kolejce → alarm u kierownika i administratora
+#  - po STOP pliki zlecenia same przechodzą do folderu „Gotowe” (config `done`)
 #  - DEFCON 1 (kierownik zdjął blokadę): operator sam ustala kolejność w okienku
 #  - stanowisko „Kierownik”: tylko „komputer włączony” + dymki o starcie i końcu prac
 #  Konfiguracja: config.json obok skryptu (robi ją Instaluj.cmd)
@@ -17,7 +18,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.4'
+$VER = '1.5'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -169,6 +170,99 @@ function DueOf([string]$dat) {
   return $due
 }
 
+# ------------------------------------------------------------ po STOP: pliki zlecenia do folderu „Gotowe”
+# config `done` (komputer przy maszynie): from = folder, w którym leżą pliki zleceń, to = folder „Gotowe”
+$DONE_FROM = ''; $DONE_TO = ''
+if ($cfg.done -and $cfg.done.on -and $cfg.done.from -and $cfg.done.to) { $DONE_FROM = ([string]$cfg.done.from).TrimEnd('\'); $DONE_TO = ([string]$cfg.done.to).TrimEnd('\') }
+$DONE_FILE = Join-Path $DATA ("done-{0}{1}.json" -f $STATION, $(if ($TEST) { '-test' } else { '' }))
+$script:doneQ = New-Object System.Collections.ArrayList          # pliki czekające na przeniesienie (przetrwają restart)
+$script:doneKeys = New-Object 'System.Collections.Generic.HashSet[string]'
+$script:runIds = New-Object 'System.Collections.Generic.HashSet[string]'
+if ($DONE_TO -and (Test-Path -LiteralPath $DONE_FILE)) { try { $old = Get-Content -LiteralPath $DONE_FILE -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($x in @($old)) { if ($x -and $x.name) { [void]$script:doneQ.Add($x) } } } catch { Log "Gotowe: $($_.Exception.Message)" } }
+# pliki w folderze „Gotowe” to zrobione zlecenia — nigdy nie są nowym zleceniem (także dla agenta rysownika)
+function InDone([string]$full, [string]$root) {
+  if ($DONE_TO -and $full.StartsWith($DONE_TO + '\', [StringComparison]::OrdinalIgnoreCase)) { return $true }
+  $r = $root.TrimEnd('\') + '\'
+  if (-not $full.StartsWith($r, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+  $parts = @($full.Substring($r.Length) -split '\\')
+  for ($i = 0; $i -lt $parts.Count - 1; $i++) { if ($parts[$i] -ieq 'Gotowe') { return $true } }
+  return $false
+}
+function SaveDone { try { [IO.File]::WriteAllText($DONE_FILE, (ConvertTo-Json -InputObject @($script:doneQ.ToArray()) -Depth 5), (New-Object Text.UTF8Encoding($false))) } catch { Log "Gotowe: $($_.Exception.Message)" } }
+# zlecenie skończone na tej maszynie → jego pliki do kolejki przenoszenia
+function QueueDone($j, [string]$end) {
+  if (-not $DONE_TO -or -not $j) { return }
+  if (-not $script:doneKeys.Add(('{0}|{1}' -f $j.id, $end))) { return }
+  foreach ($f in @($j.files)) {
+    if (-not $f -or -not $f.name -or ([string]$f.name) -match '_dat$') { continue }
+    [void]$script:doneQ.Add([pscustomobject]@{ title = [string]$j.title; name = [string]$f.name; path = [string]$f.path; mtime = [string]$f.mtime; at = (NowIso) })
+  }
+  SaveDone
+}
+# ten sam plik, co w zleceniu (nowsza wersja od rysownika zostaje na miejscu — to już osobne zlecenie)
+function SameTime($file, [string]$mt) {
+  if (-not $mt) { return $true }
+  try { $t = [DateTimeOffset]::Parse($mt, $INV).UtcDateTime } catch { return $true }
+  [Math]::Abs(($file.LastWriteTimeUtc - $t).TotalSeconds) -le 2.5
+}
+function FindDoneSource($q) {
+  if ($q.path) { $p = Join-Path $DONE_FROM ([string]$q.path); if ((Test-Path -LiteralPath $p -PathType Leaf) -and -not (InDone (Get-Item -LiteralPath $p).FullName $DONE_FROM)) { $f = Get-Item -LiteralPath $p; if (SameTime $f $q.mtime) { return $f } } }
+  $root = (Get-Item -LiteralPath $DONE_FROM).FullName
+  Get-ChildItem -LiteralPath $DONE_FROM -Recurse -File -Filter ([string]$q.name) -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -ieq [string]$q.name -and -not (InDone $_.FullName $root) -and (SameTime $_ $q.mtime) } | Select-Object -First 1
+}
+$script:doneWarn = @{}
+function DoneMoves {
+  if (-not $DONE_TO -or -not $script:doneQ.Count) { return }
+  if (-not (Test-Path -LiteralPath $DONE_FROM)) { return }     # np. dysk sieciowy chwilowo niedostępny — później
+  $moved = 0; $changed = $false
+  foreach ($q in @($script:doneQ.ToArray())) {
+    try {
+      $f = FindDoneSource $q
+      if (-not $f) {
+        $age = 0; try { $age = ([DateTime]::UtcNow - [DateTimeOffset]::Parse([string]$q.at, $INV).UtcDateTime).TotalMinutes } catch { $age = 99 }
+        if ($age -ge 3) { Log "Gotowe: nie ma pliku $($q.name) z tego zlecenia (przeniesiony ręcznie albo zmieniony) — pomijam"; $script:doneQ.Remove($q); $changed = $true }
+        continue
+      }
+      $root = (Get-Item -LiteralPath $DONE_FROM).FullName.TrimEnd('\')
+      $sub = Split-Path -Parent (RelOf $f.FullName $DONE_FROM)
+      $dir = if ($sub) { Join-Path $DONE_TO $sub } else { $DONE_TO }
+      [void][IO.Directory]::CreateDirectory($dir)
+      $dest = Join-Path $dir $f.Name
+      if ((Test-Path -LiteralPath $dest) -or (Test-Path -LiteralPath ($dest + '_dat'))) {      # nic nie nadpisujemy
+        $dest = Join-Path $dir ('{0}_{1}{2}' -f $f.BaseName, (Get-Date).ToString('yyyyMMdd-HHmmss'), $f.Extension)
+      }
+      $src = $f.FullName; $srcDir = $f.DirectoryName; $dat = $src + '_dat'; $datMoved = $false
+      if (Test-Path -LiteralPath $dat) { Move-Item -LiteralPath $dat -Destination ($dest + '_dat'); $datMoved = $true }
+      try { Move-Item -LiteralPath $src -Destination $dest }
+      catch { if ($datMoved) { Move-Item -LiteralPath ($dest + '_dat') -Destination $dat }; throw }      # para .txt + .txt_dat zostaje razem
+      $script:doneQ.Remove($q); $changed = $true; $moved++
+      Log ("Gotowe: {0} -> {1}" -f $src, $dest)
+      if ($srcDir.TrimEnd('\') -ine $root -and -not (Get-ChildItem -LiteralPath $srcDir -Force | Select-Object -First 1)) { Remove-Item -LiteralPath $srcDir -Force }
+    } catch {
+      $k = [string]$q.name
+      if (-not $script:doneWarn.ContainsKey($k)) { $script:doneWarn[$k] = 1; Log "Gotowe: nie mogę przenieść $k ($($_.Exception.Message)) — próbuję dalej"
+        try { $tray.ShowBalloonTip(5000, 'KUNA', "Nie mogę przenieść $k do folderu Gotowe (otwarty w programie?). Spróbuję ponownie.", 'Warning') } catch {} }
+    }
+  }
+  if ($changed) { SaveDone }
+  if ($moved) { try { $tray.ShowBalloonTip(3000, 'KUNA', "Do folderu Gotowe przeniesiono plików: $moved", 'Info') } catch {} }
+}
+# STOP kliknięty na stronie (nie w agencie): zlecenie, które tu trwało, zostało skończone
+function DoneWatch {
+  if (-not $DONE_TO) { return }
+  $now = New-Object 'System.Collections.Generic.HashSet[string]'
+  foreach ($j in @($script:jobs)) { if ($j.status -eq 'run') { [void]$now.Add([string]$j.id) } }
+  foreach ($id in @($script:runIds)) {
+    if ($now.Contains($id)) { continue }
+    $d = GetDoc "${PFX}jobs" $id                                  # błąd sieci → wyjątek, spróbujemy przy następnym odczycie
+    $last = if ($d -and $d.steps) { @($d.steps)[-1] } else { $null }
+    if ($d -and -not $d.skipped -and $last -and [string]$last.st -eq $STATION -and ($d.status -eq 'done' -or [string]$d.station -ne $STATION)) { QueueDone $d ([string]$last.end) }
+    [void]$script:runIds.Remove($id)
+  }
+  foreach ($id in $now) { [void]$script:runIds.Add($id) }
+}
+
 $PARK = '_KUNA_odlozone'
 # wymuszona kolejność: program maszyny (Form AT4, InfoCAM) otwiera pliki z osobnego folderu, w którym agent trzyma TYLKO bieżące zlecenie
 # folder programu z jednym zleceniem — WYŁĄCZONE (decyzja 2026-12-02): operator widzi wszystkie pliki,
@@ -204,7 +298,8 @@ function ListTxt {
   $had = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
   foreach ($tg in $TARGETS) {
     if (-not (Test-Path -LiteralPath $tg.watch)) { continue }
-    foreach ($x in @(Get-ChildItem -LiteralPath $tg.watch -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $tg.exts -contains $_.Extension.ToLower() -and $_.FullName -notlike "*\$PARK\*" })) {
+    $root = (Get-Item -LiteralPath $tg.watch).FullName
+    foreach ($x in @(Get-ChildItem -LiteralPath $tg.watch -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $tg.exts -contains $_.Extension.ToLower() -and $_.FullName -notlike "*\$PARK\*" -and -not (InDone $_.FullName $root) })) {
       if ($had.Add($x.FullName)) { Add-Member -InputObject $x -NotePropertyName KunaTarget -NotePropertyValue $tg -Force; [void]$out.Add($x) }
     }
   }
@@ -466,6 +561,8 @@ function StopJob($j) {
     SetDoc "${PFX}jobs" $j.id ([ordered]@{ status = 'done'; active = $false; doneAt = $now; steps = @($steps) }) -Merge
   }
   Log "STOP $($j.title)"
+  [void]$script:runIds.Remove([string]$j.id)
+  QueueDone $j $now
 }
 function SaveOperator { SetCfg 'operator' $script:operator; SaveCfg }
 function OrderOf($j) { $o = @($j.order)[0]; if ($o -is [string] -or $null -eq $o) { 0.0 } else { [double]$o } }
@@ -636,7 +733,7 @@ $form.Controls.AddRange(@($top, $lblOp, $cmbOp, $lblJob, $lblInfo, $btn, $lblHoo
 
 # --- ikona w zasobniku
 $tray = New-Object Windows.Forms.NotifyIcon
-$bmp = New-Object Drawing.Bitmap 32, 32; $gr = [Drawing.Graphics]::FromImage($bmp); $gr.Clear($cAccent)
+$bmp = New-Object Drawing.Bitmap 32, 32; $gr = [Drawing.Graphics]::FromImage($bmp); $gr.Clear([Drawing.Color]::FromArgb(49, 130, 206))
 $gr.DrawString('K', (New-Object Drawing.Font($FONT, 17, [Drawing.FontStyle]::Bold)), [Drawing.Brushes]::White, 4, 1); $gr.Dispose()
 $tray.Icon = [Drawing.Icon]::FromHandle($bmp.GetHicon()); $form.Icon = $tray.Icon
 $tray.Text = 'KUNA'; $tray.Visible = $true
@@ -804,7 +901,7 @@ function DoPlay([switch]$Auto) {
 function DoStop([switch]$Auto) {
   if ($script:busy) { return }
   $script:busy = $true
-  try { $script:jobs = @(ActiveJobs); $r = RunJob; if ($r) { StopJob $r }; $script:jobs = @(ActiveJobs); GateSafe }
+  try { $script:jobs = @(ActiveJobs); $r = RunJob; if ($r) { StopJob $r }; $script:jobs = @(ActiveJobs); GateSafe; DoneMoves }
   catch { NetErr $_.Exception.Message -Auto:$Auto }
   $script:busy = $false; try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) }
 }
@@ -965,7 +1062,7 @@ function Poll {
       if (-not (RunJob)) { ShowBoss $fresh[0] } else { $tray.ShowBalloonTip(5000, 'KUNA — nowe zlecenie', [string]$fresh[0].title, 'Info') }
     }
   } catch { $script:online = $false; Log "odczyt: $($_.Exception.Message)" }
-  if (-not $isCad -and $script:online) { GateSafe }
+  if (-not $isCad -and $script:online) { GateSafe; try { DoneWatch } catch { Log "Gotowe: $($_.Exception.Message)" } }
   if (-not $isCad) { try { Refresh-UI } catch { Log ("ui: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) } }
 }
 $script:tick = 0
@@ -982,11 +1079,12 @@ function Tick {
   if ($script:tick % 30 -eq 0) { Heartbeat }
   if ($script:tick % 300 -eq 0) { try { $script:users = @(LoadUsers) } catch {}; EnsureStation; $script:pnames = @{}; if ($isBossPc) { try { $script:stList = @(LoadStations) } catch {} } }
   if ($script:tick % 5 -eq 0 -and $TARGETS.Count) { try { ScanFolder } catch { Log "folder: $($_.Exception.Message)" } }
+  if ($script:tick % 3 -eq 0 -and -not $isCad) { try { DoneMoves } catch { Log "Gotowe: $($_.Exception.Message)" } }
   if ($script:tick % 4 -eq 0) { Poll }
 }
 
 # ------------------------------------------------------------ start
-Log "start agenta $VER (test=$TEST, folder=$WATCHES, rodzaj=$(Kind), program=$(if (HookWanted) { ProgName } else { '-' }))"
+Log "start agenta $VER (test=$TEST, folder=$WATCHES, rodzaj=$(Kind), program=$(if (HookWanted) { ProgName } else { '-' }), Gotowe=$(if ($DONE_TO) { "$DONE_FROM -> $DONE_TO" } else { '-' }))"
 try { $script:users = @(LoadUsers) } catch { Log "użytkownicy: $($_.Exception.Message)" }
 if ($isBossPc) { try { $script:stList = @(LoadStations) } catch { Log "maszyny: $($_.Exception.Message)" } }
 Heartbeat
