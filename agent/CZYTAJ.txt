@@ -14,7 +14,7 @@ KUNA — agent na komputer przy maszynie
    - Lakiernia, Kierownik: zostaw puste,
    - rozszerzenia plików: panelówka .txt, CNC wg programu (np. .mpr, .bpp, .nc),
    - panelówka i CNC: zaznacz „Start i Stop z programu maszyny” i wpisz nazwę programu
-     (panelówka: Form AT4, CNC: InfoCAM Pro 5.1).
+     (panelówka: Format 4, CNC: InfoCAM Pro 5.1).
    - panelówka / CNC: „Po STOP przenieś pliki zlecenia do folderu Gotowe” — wskaż folder,
      w którym leżą pliki (na panelówce np. C:\F4Classic\Prog) i folder Gotowe. Po STOP
      pliki zlecenia (.txt razem z .txt_dat) same tam przechodzą; nic nie jest nadpisywane.
@@ -22,7 +22,9 @@ KUNA — agent na komputer przy maszynie
      WAŻNE: wersję 1.5 trzeba zainstalować także u rysownika.
 3. Start i Stop z programu maszyny:
    - po instalacji pojawi się okienko „połączenie z programem maszyny”,
-   - kliknij raz PLAY, a potem STOP w programie maszyny (jak przy zwykłej pracy) i „Zapisz”,
+   - kliknij „Ustaw PLAY”: rusza odliczanie (domyślnie 15 s, można zmienić), w tym czasie przejdź
+     do programu maszyny — nic nie jest jeszcze zapamiętywane; po sygnale kliknij w nim PLAY,
+   - potem „Ustaw STOP” (znów odliczanie), kliknij STOP w programie i „Zapisz”,
    - od tej pory KUNA sama widzi start i koniec pracy; w okienku KUNA nie ma już przycisku Play,
    - zmiana miejsca przycisków (nowa wersja programu): ikona „K” → „Naucz przyciski PLAY / STOP…”.
    - kolejność: operator widzi wszystkie pliki w folderze, ale robi zlecenia po kolei. Gdy uruchomi

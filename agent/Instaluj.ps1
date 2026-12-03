@@ -71,7 +71,7 @@ $bd2 = New-Object Windows.Forms.Button; $bd2.Text = 'Wybierz…'; $bd2.Location 
 $doneCtl = @($chkDone, $ld1, $txtD1, $bd1, $ld2, $txtD2, $bd2)
 $chkHook = New-Object Windows.Forms.CheckBox; $chkHook.Text = 'Start i Stop z programu maszyny (bez przycisku Play w okienku KUNA):'; $chkHook.Location = "16,$y"; $chkHook.AutoSize = $true; $y += 26
 $txtProg = New-Object Windows.Forms.TextBox; $txtProg.Location = "34,$y"; $txtProg.Width = 220; $txtProg.Text = ''
-$lProg = New-Object Windows.Forms.Label; $lProg.Text = 'nazwa programu (Form AT4, InfoCAM…)'; $lProg.Location = "262,$($y + 3)"; $lProg.AutoSize = $true; $lProg.ForeColor = [Drawing.Color]::Gray; $lProg.Font = New-Object Drawing.Font('Segoe UI', 8.5); $y += 36
+$lProg = New-Object Windows.Forms.Label; $lProg.Text = 'nazwa programu (Format 4, InfoCAM…)'; $lProg.Location = "262,$($y + 3)"; $lProg.AutoSize = $true; $lProg.ForeColor = [Drawing.Color]::Gray; $lProg.Font = New-Object Drawing.Font('Segoe UI', 8.5); $y += 36
 $chk = New-Object Windows.Forms.CheckBox; $chk.Text = 'Piaskownica (test — osobne dane, nie produkcja)'; $chk.Location = "16,$y"; $chk.AutoSize = $true; $y += 30
 $chkImp = New-Object Windows.Forms.CheckBox; $chkImp.Text = 'Wczytaj też pliki, które już są w folderze'; $chkImp.Location = "16,$y"; $chkImp.AutoSize = $true; $y += 44
 $ok = New-Object Windows.Forms.Button; $ok.Text = 'Zainstaluj i uruchom'; $ok.Location = "16,$y"; $ok.Size = '200,36'
@@ -86,7 +86,7 @@ $DONE_H = 150
 $script:sts = @()
 function Fill { $script:sts = Stations $chk.Checked; $cmb.Items.Clear(); foreach ($s in $script:sts) { [void]$cmb.Items.Add("$($s.name)  ($($s.id))") }
   $i = 0; if ($old) { for ($k = 0; $k -lt $script:sts.Count; $k++) { if ($script:sts[$k].id -eq $old.station) { $i = $k } } }; if ($cmb.Items.Count) { $cmb.SelectedIndex = $i } }
-if ($old) { $txt.Text = [string]$old.watch; $chk.Checked = [bool]$old.test; if ($old.ext) { $txtExt.Text = [string]$old.ext }; if ($old.hook) { $chkHook.Checked = [bool]$old.hook.on; $txtProg.Text = [string]$old.hook.prog }
+if ($old) { $txt.Text = [string]$old.watch; $chk.Checked = [bool]$old.test; if ($old.ext) { $txtExt.Text = [string]$old.ext }; if ($old.hook) { $chkHook.Checked = [bool]$old.hook.on; $txtProg.Text = ([string]$old.hook.prog) -replace '^Form AT4$', 'Format 4' }
   foreach ($t in @($old.targets)) {
     if (-not $t) { continue }
     if ([string]$t.station -match '^cnc') { $txt2.Text = [string]$t.watch; if ($t.ext) { $txtExt2.Text = [string]$t.ext } }
@@ -100,8 +100,8 @@ function OnStation {
   $s0 = $script:sts[$cmb.SelectedIndex]; if (-not $s0) { return }
   $k = KindOf $s0
   if ($k -eq 'cnc' -and $txtExt.Text -eq '.txt' -and -not ($old -and $old.ext)) { $txtExt.Text = '.mpr, .bpp, .nc, .txt' }
-  # program maszyny: panelówka — Form AT4, CNC — InfoCAM Pro 5.1
-  if (-not $txtProg.Text -or $txtProg.Text -in @('Form AT4', 'InfoCAM Pro 5.1')) { $txtProg.Text = if ($k -eq 'cnc') { 'InfoCAM Pro 5.1' } elseif ($k -eq 'panel') { 'Form AT4' } else { '' } }
+  # program maszyny: panelówka — Format 4, CNC — InfoCAM Pro 5.1
+  if (-not $txtProg.Text -or $txtProg.Text -in @('Format 4', 'InfoCAM Pro 5.1')) { $txtProg.Text = if ($k -eq 'cnc') { 'InfoCAM Pro 5.1' } elseif ($k -eq 'panel') { 'Format 4' } else { '' } }
   if (-not ($old -and $old.hook) -and $k -in @('panel', 'cnc')) { $chkHook.Checked = $true }
   $machine = $k -in @('panel', 'cnc', 'lak')
   foreach ($c in @($chkHook, $txtProg, $lProg)) { $c.Enabled = $machine }
@@ -177,7 +177,7 @@ $ok.add_Click({
   $sh = New-Object -ComObject WScript.Shell
   $s = $sh.CreateShortcut($lnk); $s.TargetPath = "$env:WINDIR\System32\wscript.exe"; $s.Arguments = '"' + (Join-Path $dest 'Kuna.vbs') + '"'; $s.WorkingDirectory = $dest; $s.Description = 'KUNA Agent'; $s.Save()
   Start-Process "$env:WINDIR\System32\wscript.exe" -ArgumentList ('"' + (Join-Path $dest 'Kuna.vbs') + '"')
-  $more = if ($chkHook.Checked -and -not $cfg.hook.play) { "`n`nZa chwilę KUNA poprosi, żeby raz kliknąć PLAY, a potem STOP w programie $($cfg.hook.prog) — wtedy zapamięta te przyciski." } else { '' }
+  $more = if ($chkHook.Checked -and -not $cfg.hook.play) { "`n`nZa chwilę otworzy się kalibracja przycisków. KUNA nic nie zapamiętuje, dopóki nie klikniesz [Ustaw PLAY] i nie minie odliczanie — jest czas, żeby przejść do programu $($cfg.hook.prog)." } else { '' }
   [Windows.Forms.MessageBox]::Show("Gotowe. Agent działa jako: $($st.name)`nBędzie startował sam po włączeniu komputera.`nProgram jest skopiowany do: $dest — pobrany folder nie jest już potrzebny.$more", 'KUNA') | Out-Null
   $f.Close()
 })

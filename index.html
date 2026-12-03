@@ -468,7 +468,7 @@ const bossPc = () => S.stations.find(s => s.kind === 'boss');
 const defcon = () => !!(S.rules && S.rules.defcon);
 const canReorder = stId => { const st = stationById(stId); return isBoss() || (defcon() && !!st && roleOf(S.me) === st.kind); };
 const isOnline = st => !!st && !!st.seenAt && Date.now() - Date.parse(st.seenAt) < ONLINE_MS;
-// agent na tej maszynie słucha przycisków PLAY/STOP oryginalnego programu (Form AT4, InfoCAM…) — wtedy bez naszego Play
+// agent na tej maszynie słucha przycisków PLAY/STOP oryginalnego programu (Format 4, InfoCAM…) — wtedy bez naszego Play
 const hooked = st => !!st && !!st.hook && isOnline(st);
 // operator maszyny (panelówka, CNC, lakiernia) — widzi tylko swoją kolejkę i to, co sam zrobił
 const isOperator = () => !!S.me && !isBoss() && ['panel', 'cnc', 'lak'].includes(roleOf(S.me));
@@ -1573,7 +1573,7 @@ function machHtml() {
     <div class="panel" style="margin-top:16px"><h3>Jak podłączyć komputer przy maszynie</h3><ol style="margin-left:18px;line-height:1.7">
       <li>Pobierz <b>Agent na komputer maszyny</b> (przycisk wyżej) i rozpakuj (instalator sam skopiuje agenta na dysk komputera).</li>
       <li>Uruchom <b>Instaluj.cmd</b> — wybierz maszynę z listy i folder, do którego trafiają pliki z CAD${TEST ? ' (zaznacz „piaskownica”)' : ''}.</li>
-      <li>Przy panelówce i CNC zaznacz <b>„Start i Stop z programu maszyny”</b> (Form AT4 / InfoCAM) — po instalacji agent poprosi, żeby raz kliknąć PLAY, a potem STOP w tym programie, i od tej pory sam je rozpoznaje (bez przycisku Play w okienku KUNA).</li>
+      <li>Przy panelówce i CNC zaznacz <b>„Start i Stop z programu maszyny”</b> (Format 4 / InfoCAM) — po instalacji otworzy się kalibracja: „Ustaw PLAY” i „Ustaw STOP”, z odliczaniem na przejście do programu; od tej pory agent sam rozpoznaje te przyciski (bez przycisku Play w okienku KUNA).</li>
       <li>Na komputerze kierownika wybierz <b>Kierownik</b> — wtedy widać, czy jest włączony, a w rogu ekranu pokazują się dymki o starcie i końcu prac.</li>
       <li>Przy panelówce i CNC wskaż folder <b>„Gotowe”</b> — po STOP pliki zlecenia same tam przejdą.</li>
       <li>Agent startuje sam przy każdym włączeniu komputera: melduje „komputer włączony” i pilnuje folderu.</li></ol></div></div>`;

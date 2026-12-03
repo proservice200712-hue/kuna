@@ -5,7 +5,7 @@
 #  - rysownik CAD: dwa foldery (panelówka, CNC) — plik trafia od razu do kolejki tej maszyny,
 #    także gdy na maszynie nie ma jeszcze agenta
 #  - nowe zlecenie na tę maszynę → okno z szefem „Do roboty!”
-#  - Start/Stop: przyciski PLAY/STOP oryginalnego programu maszyny (Form AT4, InfoCAM…)
+#  - Start/Stop: przyciski PLAY/STOP oryginalnego programu maszyny (Format 4, InfoCAM…)
 #    — agent raz „uczy się”, gdzie są, i potem sam je rozpoznaje; bez tego małe okienko ▶ Play / ■ Stop
 #  - PLAY innego zlecenia niż pierwsze w kolejce → alarm u kierownika i administratora
 #  - po STOP pliki zlecenia same przechodzą do folderu „Gotowe” (config `done`)
@@ -18,7 +18,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.5'
+$VER = '1.6'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -264,7 +264,7 @@ function DoneWatch {
 }
 
 $PARK = '_KUNA_odlozone'
-# wymuszona kolejność: program maszyny (Form AT4, InfoCAM) otwiera pliki z osobnego folderu, w którym agent trzyma TYLKO bieżące zlecenie
+# wymuszona kolejność: program maszyny (Format 4, InfoCAM) otwiera pliki z osobnego folderu, w którym agent trzyma TYLKO bieżące zlecenie
 # folder programu z jednym zleceniem — WYŁĄCZONE (decyzja 2026-12-02): operator widzi wszystkie pliki,
 # a uruchomienie zlecenia poza kolejnością daje alarm u kierownika (Alarm / WhichJob)
 $GATE = ''
@@ -520,7 +520,7 @@ function StartJob($j) {
   Log "PLAY $($j.title) ($script:operator)"
 }
 # ------------------------------------------------------------ które zlecenie naprawdę ruszyło (PLAY z programu maszyny)
-# 1) tytuł okna programu (np. „Form AT4 - 02307.txt”) zawiera nazwę pliku albo numer zlecenia,
+# 1) tytuł okna programu (np. „Format 4 - 02307.txt”) zawiera nazwę pliku albo numer zlecenia,
 # 2) plik z kolejki otwarty niedawno w programie (Windows zapisuje go w „Ostatnich” — %APPDATA%\Microsoft\Windows\Recent).
 # Nie da się rozpoznać → zakładamy pierwsze z kolejki (bez alarmu).
 $script:lastMark = (Get-Date).AddHours(-3); $script:playTitle = ''
@@ -945,44 +945,97 @@ function HookTick {
 }
 
 # --- nauka: operator klika raz PLAY i raz STOP w programie maszyny
+# Program maszyny (Format 4) zajmuje cały ekran, więc nasłuch rusza dopiero po odliczaniu — jest czas,
+# żeby się do niego przełączyć. Stany: ready → count → play → readystop → count → stop → done
 function LearnStart {
   if ($isCad) { return }
   EnsureHook; [KunaHook]::Clear(); $hookTimer.Start()
   if ($script:learnForm -and -not $script:learnForm.IsDisposed) { $script:learnForm.Activate(); return }
-  $script:learn = @{ step = 'play'; play = $null; stop = $null }
+  $script:learn = @{ step = 'ready'; play = $null; stop = $null; next = 'play'; left = 0 }
   $lf = New-Object Windows.Forms.Form; $lf.Text = 'KUNA — połączenie z programem maszyny'; $lf.FormBorderStyle = 'FixedToolWindow'; $lf.TopMost = $true
-  $lf.Size = New-Object Drawing.Size(560, 250); $lf.StartPosition = 'Manual'; $lf.BackColor = [Drawing.Color]::White
-  $wa2 = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $lf.Location = New-Object Drawing.Point(($wa2.Left + ($wa2.Width - 560) / 2), ($wa2.Top + 40))
-  $script:lfHead = New-Object Windows.Forms.Label; $script:lfHead.Location = New-Object Drawing.Point(16, 14); $script:lfHead.Size = New-Object Drawing.Size(520, 34)
-  $script:lfHead.Font = New-Object Drawing.Font($FONT, 15, [Drawing.FontStyle]::Bold); $script:lfHead.ForeColor = $cDark
-  $script:lfText = New-Object Windows.Forms.Label; $script:lfText.Location = New-Object Drawing.Point(18, 52); $script:lfText.Size = New-Object Drawing.Size(520, 104)
-  $script:lfText.Font = New-Object Drawing.Font($FONT, 10); $script:lfText.ForeColor = $cGray
-  $script:lfOk = New-Object Windows.Forms.Button; $script:lfOk.Location = New-Object Drawing.Point(16, 164); $script:lfOk.Size = New-Object Drawing.Size(170, 40)
+  $lf.StartPosition = 'Manual'; $lf.BackColor = [Drawing.Color]::White
+  $script:lfHead = New-Object Windows.Forms.Label; $script:lfHead.ForeColor = $cDark
+  $script:lfText = New-Object Windows.Forms.Label; $script:lfText.ForeColor = $cGray
+  $script:lfWaitL = New-Object Windows.Forms.Label; $script:lfWaitL.Text = 'Czas na przejście do programu [sekundy]:'; $script:lfWaitL.AutoSize = $true; $script:lfWaitL.Font = New-Object Drawing.Font($FONT, 10); $script:lfWaitL.Location = New-Object Drawing.Point(18, 176)
+  $script:lfWait = New-Object Windows.Forms.NumericUpDown; $script:lfWait.Minimum = 5; $script:lfWait.Maximum = 120; $script:lfWait.Value = 15; $script:lfWait.Font = New-Object Drawing.Font($FONT, 11); $script:lfWait.Location = New-Object Drawing.Point(360, 173); $script:lfWait.Width = 70
+  $script:lfOk = New-Object Windows.Forms.Button
   $script:lfOk.BackColor = $cGreen; $script:lfOk.ForeColor = [Drawing.Color]::White; $script:lfOk.FlatStyle = 'Flat'; $script:lfOk.Font = New-Object Drawing.Font($FONT, 11, [Drawing.FontStyle]::Bold)
-  $script:lfSkip = New-Object Windows.Forms.Button; $script:lfSkip.Location = New-Object Drawing.Point(196, 164); $script:lfSkip.Size = New-Object Drawing.Size(170, 40); $script:lfSkip.Text = 'Od nowa'
-  $lfCancel = New-Object Windows.Forms.Button; $lfCancel.Location = New-Object Drawing.Point(436, 164); $lfCancel.Size = New-Object Drawing.Size(100, 40); $lfCancel.Text = 'Anuluj'
-  $lf.Controls.AddRange(@($script:lfHead, $script:lfText, $script:lfOk, $script:lfSkip, $lfCancel))
-  $script:lfOk.add_Click({ try { if ($script:learn.step -eq 'stop') { $script:learn.step = 'done'; LearnShow } elseif ($script:learn.step -eq 'done') { LearnSave } } catch { Log ("nauka: {0}" -f $_.Exception.Message) } })
-  $script:lfSkip.add_Click({ $script:learn = @{ step = 'play'; play = $null; stop = $null }; [KunaHook]::Clear(); LearnShow })
-  $lfCancel.add_Click({ $script:learnForm.Close() })
-  $lf.add_FormClosed({ $script:learn = $null })
-  $script:learnForm = $lf
+  $script:lfNo = New-Object Windows.Forms.Button; $script:lfNo.Text = 'Bez STOP'
+  $script:lfSkip = New-Object Windows.Forms.Button
+  $script:lfCancel = New-Object Windows.Forms.Button; $script:lfCancel.Text = 'Anuluj'
+  $lf.Controls.AddRange(@($script:lfHead, $script:lfText, $script:lfWaitL, $script:lfWait, $script:lfOk, $script:lfNo, $script:lfSkip, $script:lfCancel))
+  $script:lfTimer = New-Object Windows.Forms.Timer; $script:lfTimer.Interval = 1000
+  $script:lfTimer.add_Tick({ try { LearnTick } catch { Log ("nauka: {0}" -f $_.Exception.Message) } })
+  $script:lfOk.add_Click({ try { switch ($script:learn.step) { 'ready' { LearnCount 'play' } 'readystop' { LearnCount 'stop' } 'done' { LearnSave } } } catch { Log ("nauka: {0}" -f $_.Exception.Message) } })
+  $script:lfNo.add_Click({ try { $script:learn.stop = $null; $script:learn.step = 'done'; LearnShow } catch { Log ("nauka: {0}" -f $_.Exception.Message) } })
+  $script:lfSkip.add_Click({ try { LearnBack } catch { Log ("nauka: {0}" -f $_.Exception.Message) } })
+  $script:lfCancel.add_Click({ $script:learnForm.Close() })
+  $lf.add_FormClosed({ $script:lfTimer.Stop(); $script:learn = $null })
+  $script:learnForm = $lf; $script:lfSmall = $null
   LearnShow
   $lf.Show(); $lf.Activate()
 }
+# duże okienko na środku u góry; w czasie odliczania i nasłuchu małe przy prawej krawędzi, żeby nie zasłaniać programu
+function LearnPlace([bool]$small) {
+  if ($null -ne $script:lfSmall -and $script:lfSmall -eq $small) { return }
+  $script:lfSmall = $small
+  $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  function At($c, $x, $y, $w, $h) { $c.Location = New-Object Drawing.Point($x, $y); $c.Size = New-Object Drawing.Size($w, $h) }
+  if ($small) {
+    $script:learnForm.Size = New-Object Drawing.Size(420, 190)
+    $script:learnForm.Location = New-Object Drawing.Point(($wa.Right - 436), ($wa.Top + [int](($wa.Height - 190) / 2)))
+    At $script:lfHead 12 8 390 34; At $script:lfText 14 46 388 52; At $script:lfSkip 12 106 130 38; At $script:lfCancel 272 106 130 38
+    $script:lfHead.Font = New-Object Drawing.Font($FONT, 14, [Drawing.FontStyle]::Bold); $script:lfText.Font = New-Object Drawing.Font($FONT, 9.5)
+  } else {
+    $script:learnForm.Size = New-Object Drawing.Size(560, 306)
+    $script:learnForm.Location = New-Object Drawing.Point(($wa.Left + [int](($wa.Width - 560) / 2)), ($wa.Top + 40))
+    At $script:lfHead 16 14 520 34; At $script:lfText 18 52 520 112; At $script:lfOk 16 214 180 40; At $script:lfNo 204 214 110 40; At $script:lfSkip 322 214 106 40; At $script:lfCancel 436 214 100 40
+    $script:lfHead.Font = New-Object Drawing.Font($FONT, 15, [Drawing.FontStyle]::Bold); $script:lfText.Font = New-Object Drawing.Font($FONT, 10)
+  }
+}
+function LearnCount([string]$next) {
+  $script:learn.next = $next; $script:learn.left = [int]$script:lfWait.Value; $script:learn.step = 'count'
+  LearnShow; $script:lfTimer.Start()
+}
+function LearnTick {
+  $L = $script:learn
+  if (-not $L -or $L.step -ne 'count') { $script:lfTimer.Stop(); return }
+  $L.left = $L.left - 1
+  if ($L.left -le 0) { $script:lfTimer.Stop(); [KunaHook]::Clear(); $L.step = $L.next; [System.Media.SystemSounds]::Asterisk.Play() }
+  LearnShow
+}
+# Przerwij (odliczanie / nasłuch) wraca do początku kroku; Od nowa wraca do kroku 1
+function LearnBack {
+  $L = $script:learn; $script:lfTimer.Stop()
+  if (($L.step -eq 'count' -and $L.next -eq 'stop') -or $L.step -eq 'stop') { $L.step = 'readystop' }
+  else { $L.step = 'ready'; $L.play = $null; $L.stop = $null }
+  [KunaHook]::Clear(); LearnShow
+}
 function LearnShow {
   $L = $script:learn; $prog = ProgName
-  $script:lfSkip.Visible = ($L.step -ne 'play')
+  $busy = $L.step -in @('count', 'play', 'stop')
+  LearnPlace $busy
+  $script:lfOk.Visible = -not $busy; $script:lfNo.Visible = ($L.step -eq 'readystop'); $script:lfSkip.Visible = ($L.step -ne 'ready')
+  $script:lfWaitL.Visible = $L.step -in @('ready', 'readystop'); $script:lfWait.Visible = $script:lfWaitL.Visible
+  $script:lfSkip.Text = if ($busy) { 'Przerwij' } else { 'Od nowa' }
+  $script:learnForm.BackColor = if ($L.step -in @('play', 'stop')) { [Drawing.Color]::FromArgb(255, 245, 200) } else { [Drawing.Color]::White }
+  $key = if ($L.next -eq 'stop') { 'STOP' } else { 'PLAY' }
   switch ($L.step) {
-    'play' { $script:lfHead.Text = "Krok 1 z 2:  kliknij ▶ PLAY w $prog"
-      $script:lfText.Text = "Przejdź do programu maszyny ($prog) i kliknij jego przycisk PLAY (start) — tak jak przy zwykłej pracy. Jeśli program startuje klawiszem F (np. F5), możesz go nacisnąć.`n`nKUNA zapamięta to miejsce i od teraz sama zauważy start. Uwaga: kliknięcie naprawdę uruchamia program — rób to, gdy maszyna jest gotowa."
-      $script:lfOk.Visible = $false }
-    'stop' { $script:lfHead.Text = "Krok 2 z 2:  kliknij ■ STOP w $prog"
-      $script:lfText.Text = "✓ PLAY zapamiętany: $(BtnText $L.play)`n`nTeraz kliknij przycisk STOP (koniec pracy) w tym samym programie.`nJeśli program nie ma osobnego STOP, kliknij [Bez STOP] — wtedy następny PLAY zakończy poprzednią pracę."
-      $script:lfOk.Text = 'Bez STOP'; $script:lfOk.Visible = $true }
+    'ready' { $script:lfHead.Text = 'Krok 1 z 2:  przycisk ▶ PLAY'
+      $script:lfText.Text = "1. Kliknij [Ustaw PLAY].`n2. W czasie odliczania przejdź do programu $prog — nic jeszcze nie jest zapamiętywane.`n3. Po sygnale kliknij w nim PLAY (start). Może to być też klawisz F, np. F5.`n`nUwaga: PLAY naprawdę uruchamia maszynę — rób to, gdy jest gotowa."
+      $script:lfOk.Text = 'Ustaw PLAY' }
+    'count' { $script:lfHead.Text = "Za $($L.left) s nasłuchuję: $key"
+      $script:lfText.Text = "Przejdź teraz do programu $prog. Kliknięcia nie są jeszcze zapamiętywane." }
+    'play' { $script:lfHead.Text = 'TERAZ kliknij ▶ PLAY'
+      $script:lfText.Text = "Następne kliknięcie w $prog (albo klawisz F) zostanie zapamiętane jako PLAY." }
+    'readystop' { $script:lfHead.Text = 'Krok 2 z 2:  przycisk ■ STOP'
+      $script:lfText.Text = "✓ PLAY zapamiętany: $(BtnText $L.play)`n`nGdy będziesz gotów, kliknij [Ustaw STOP] — znów będzie odliczanie na przejście do programu.`nJeśli program nie ma osobnego STOP, kliknij [Bez STOP] — wtedy następny PLAY zakończy poprzednią pracę."
+      $script:lfOk.Text = 'Ustaw STOP' }
+    'stop' { $script:lfHead.Text = 'TERAZ kliknij ■ STOP'
+      $script:lfText.Text = "Następne kliknięcie w $prog (albo klawisz F) zostanie zapamiętane jako STOP." }
     'done' { $script:lfHead.Text = '✓ Gotowe — sprawdź i zapisz'
       $script:lfText.Text = "PLAY:  $(BtnText $L.play)`nSTOP:  $(if ($L.stop) { BtnText $L.stop } else { 'brak — następny PLAY kończy poprzednią pracę' })`n`nPo zapisaniu okienko KUNA nie pokazuje już swojego ▶ Play — start i stop idą z $prog."
-      $script:lfOk.Text = 'Zapisz'; $script:lfOk.Visible = $true }
+      $script:lfOk.Text = 'Zapisz' }
   }
 }
 function LearnEv($e) {
@@ -993,7 +1046,8 @@ function LearnEv($e) {
   if ($L.step -eq 'stop' -and $L.play -and $b.proc -ne $L.play.proc) { return }   # STOP musi być w tym samym programie
   Log ("nauka {0}: {1} [{2}] '{3}'" -f $L.step, (BtnText $b), $b.cls, $b.title)
   $L[$L.step] = $b
-  $L.step = if ($L.step -eq 'play') { 'stop' } else { 'done' }
+  $L.step = if ($L.step -eq 'play') { 'readystop' } else { 'done' }
+  [System.Media.SystemSounds]::Exclamation.Play()
   LearnShow; $script:learnForm.Activate()
 }
 function LearnSave {
