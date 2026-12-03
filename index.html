@@ -238,6 +238,11 @@
   .pat-h b { font-size: .9rem; }
   .pat svg { width: 100%; height: auto; display: block; background: #fbfaf7; }
   .pats { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 10px; }
+  /* plan z INDEX (rozrysy z ZWCAD) — jeszcze bez plików rozkroju, nie jest w kolejce maszyny */
+  .plans { margin-bottom: 14px; border: 1px dashed var(--blue); background: #f0f7ff; padding: 8px 10px 10px; }
+  .plans .qhead { margin: 0 0 6px; gap: 10px; flex-wrap: wrap; }
+  .plans-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+  .plans .jcard { border-left-color: var(--blue); }
 
   /* ---------- toast ---------- */
   #toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 300; align-items: center; }
@@ -368,6 +373,7 @@ const QS = new URLSearchParams(location.search);
 const TEST = QS.has('test');                       // piaskownica: kolekcje zztest_kuna_*
 const P = TEST ? 'zztest_kuna_' : 'kuna_';
 const C_JOBS = P + 'jobs', C_ST = P + 'stations';
+const C_PLANS = P + 'plans';                       // plan z INDEX: rozrysy z ZWCAD (status 'plan' / 'removed')
 const C_USERS = 'index_users';                     // wspólne z INDEX
 const INDEX_URL = '../index/' + (TEST ? '?test' : '');
 const ONLINE_MS = 90000;                           // agent melduje się co 30 s
@@ -399,7 +405,7 @@ const DEFAULT_STATIONS = [
 
 // ---------------------------------------------------------------- stan
 const S = { me: null, users: [], stations: [], jobs: [], doneToday: [], view: '', myStation: '', dragging: null, hist: null, seen: new Set(),
-  rules: {}, alerts: [], side: null, sideClosed: new Set(JSON.parse(localStorage.getItem('KUNA_SIDE_CLOSED') || '[]')),
+  rules: {}, alerts: [], plans: [], side: null, sideClosed: new Set(JSON.parse(localStorage.getItem('KUNA_SIDE_CLOSED') || '[]')),
   hall: { w: 40, h: 20, objects: [] }, hallEdit: false, hallSel: null, hallDrag: false, hallLink: null };
 let db;
 
@@ -687,6 +693,8 @@ function enterApp(u) {
   db.collection(P + 'settings').doc('rules').onSnapshot(d => { S.rules = d.exists ? d.data() : {}; render(); });
   db.collection(P + 'settings').doc('hall').onSnapshot(d => { if (d.exists) S.hall = { w: 40, h: 20, objects: [], ...d.data() }; if (!S.hallDrag) render(); });
   subToday(); subAlerts();
+  db.collection(C_PLANS).where('status', '==', 'plan').onSnapshot(s => { S.plans = s.docs.map(d => ({ ...d.data(), id: d.id })); render(); },
+    e => console.warn('plan z INDEX', e));
   presence(); setInterval(presence, 60000);
   if (hasArch(u)) $('app-ax').classList.remove('hidden');
   go(QS.get('v') || defaultView());
@@ -771,7 +779,7 @@ function sentHtml() {
     <div class="s">${j.exec ? `<span class="ex">${esc(j.exec)}</span>` : ''}${j.comm ? `<span>${esc(j.comm)}</span>` : ''}${filesTxt(j) ? `<span class="fn">📄 ${esc(filesTxt(j))}</span>` : ''}<span>wysłane ${esc(ago(j.createdAt))}</span></div></div>`;
   const act = all.filter(j => j.active).sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
   const done = all.filter(j => !j.active).sort((a, b) => (b.doneAt || '').localeCompare(a.doneAt || ''));
-  return `<div class="view"><div class="row2" style="align-items:start">
+  return `<div class="view">${plansHtml()}<div class="row2" style="align-items:start">
     <div><div class="qhead"><span>W produkcji</span><span>${act.length}</span></div><div class="qlist">${act.length ? act.map(row).join('') : '<div class="qempty">nic</div>'}</div></div>
     <div><div class="qhead"><span>Gotowe dziś</span><span>${done.length}</span></div><div class="qlist">${done.length ? done.map(row).join('') : '<div class="qempty">jeszcze nic</div>'}</div></div></div></div>`;
 }
@@ -850,11 +858,51 @@ function stepsToday() {
 }
 const isPhone = () => matchMedia('(max-width: 700px)').matches;
 let phoneWas = null; addEventListener('resize', () => { const p = isPhone(); if (p !== phoneWas) { phoneWas = p; render(); } });
+// ---------------------------------------------------------------- PLAN z INDEX (rozrys podłogi z ZWCAD → obliczenia, zanim przyjdą pliki rozkroju)
+const plansSorted = () => S.plans.slice().sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || String(a.createdAt).localeCompare(String(b.createdAt)));
+const numPl = v => (Number(v) || 0).toLocaleString('pl-PL', { maximumFractionDigits: 1 });
+// zlecenia z plikami, które przyszły po wysłaniu planu i mają w nazwie słowo ze stoiska — tylko podpowiedź, nic nie znika samo
+function planMatches(p) {
+  const keys = p.keys || []; if (!keys.length) return [];
+  return [...S.jobs, ...S.doneToday].filter((j, i, a) => a.findIndex(x => x.id === j.id) === i && (j.files || []).length && String(j.createdAt) >= String(p.createdAt)
+    && keys.some(k => [j.title, j.comm, j.nord, ...(j.files || []).map(f => (f.folder || '') + ' ' + (f.name || ''))].join(' ').toLowerCase().includes(k)));
+}
+function planCard(p) {
+  const m = planMatches(p)[0];
+  return `<div class="jcard" onclick="planDialog('${esc(p.id)}')"><div class="t"><span class="nm">${esc(p.title)}</span></div>
+    <div class="s">${p.mater ? `<span>${esc(p.mater)}</span>` : ''}</div>
+    <div class="s"><span><b>~${p.sheets || 0}</b> płyt</span><span><b>${p.parts || 0}</b> elem.</span><span>${numPl(p.m2)} m²</span><span>okleina ${numPl(p.edgeM)} m</span>${dueHtml(p.due)}${p.warns ? '<span title="rozrys ma uwagi">⚠</span>' : ''}</div>
+    ${m ? `<div class="s"><span class="chip orange">pliki już są? ${esc(m.title)}</span></div>` : ''}</div>`;
+}
+function plansHtml() {
+  const list = plansSorted(); if (!list.length) return '';
+  const sum = k => list.reduce((a, p) => a + (Number(p[k]) || 0), 0);
+  return `<div class="plans"><div class="qhead"><span>📐 Planowane z INDEX — jeszcze bez plików rozkroju (${list.length})</span><span>razem ~${sum('sheets')} płyt · ${sum('parts')} elem. · ${numPl(sum('m2'))} m² · okleina ${numPl(sum('edgeM'))} m</span></div>
+    <div class="plans-l">${list.map(planCard).join('')}</div></div>`;
+}
+function planDialog(id) {
+  const p = S.plans.find(x => x.id === id); if (!p) return;
+  const by = userById(p.by), match = planMatches(p);
+  const rows = (p.types || []).map(t => `<tr><td><b>${esc(t.k)}</b></td><td>${numPl(Math.max(t.w, t.h))} × ${numPl(Math.min(t.w, t.h))} mm${t.shape ? ' <span class="tiny muted">z wycięciem / skosem</span>' : ''}</td><td class="c">${t.hole ? '<span class="muted">otwór</span>' : t.qty}</td></tr>`).join('');
+  const body = `<div class="tiny muted">z INDEX · stoisko <b>${esc(p.booth)}</b> · rysunek ${esc(p.dwg)}${p.note ? ' · ' + esc(p.note) : ''} · wysłał ${esc(userName(by))} ${ago(p.updatedAt || p.createdAt)}</div>
+    <p style="margin:10px 0"><b>~${p.sheets || 0} płyt</b> ${numPl(p.sheetH)} × ${numPl(p.sheetW)} mm (szacunek) · <b>${p.parts || 0} elementów</b> · ${numPl(p.m2)} m² · okleina ${numPl(p.edgeM)} m (pełne obwody)</p>
+    <p>${p.mater ? 'Materiał: <b>' + esc(p.mater) + '</b>' : ''}${p.due ? ' · termin: <b>' + esc(fmtDate(p.due)) + '</b>' : ''}${p.warns ? ' · ⚠ rozrys ma uwagi (' + p.warns + ') — sprawdź w INDEX' : ''}</p>
+    <table class="t"><thead><tr><th>Litera</th><th>Wymiar</th><th class="c">Sztuk</th></tr></thead><tbody>${rows}</tbody></table>
+    ${match.length ? `<p style="margin-top:10px"><span class="chip orange">W KUNA są już zlecenia z pasującą nazwą:</span> ${match.map(j => esc(j.title)).join(', ')}<br><span class="tiny muted">Jeśli to ta podłoga, usuń ją z planu, żeby nie liczyć dwa razy.</span></p>` : ''}`;
+  const m = modal({ title: esc(p.title), body, footer: `${isBoss() ? '<button class="btn" data-del>Usuń z planu</button>' : ''}<button class="btn btn-solid" data-c>Zamknij</button>` });
+  m.q('[data-c]').onclick = m.close;
+  const del = m.q('[data-del]');
+  if (del) del.onclick = async () => {
+    if (!await confirmBox(`Usunąć <b>${esc(p.title)}</b> z planu? Rozrys w INDEX zostaje — można go wysłać ponownie.`, 'Usuń z planu')) return;
+    try { await db.collection(C_PLANS).doc(p.id).set({ status: 'removed', removedAt: nowIso(), removedBy: S.me.id }, { merge: true }); m.close(); toast('Usunięto z planu', 'success'); }
+    catch (e) { toast('Błąd: ' + e.message, 'error'); }
+  };
+}
 function phoneBoardHtml() {
   const sts = stationsSorted(), steps = stepsToday(), t0 = todayIso();
   const done = S.doneToday.filter(j => j.status === 'done');
   const sent = [...S.jobs, ...S.doneToday].filter((j, i, a) => a.findIndex(x => x.id === j.id) === i && j.createdAt >= t0);
-  let h = `<div class="mb"><div class="mb-sum"><div class="hl"><b>${done.length}</b><span>gotowe</span></div><div><b>${S.jobs.filter(j => j.status === 'run').length}</b><span>w toku</span></div>
+  let h = `<div class="mb">${plansHtml()}<div class="mb-sum"><div class="hl"><b>${done.length}</b><span>gotowe</span></div><div><b>${S.jobs.filter(j => j.status === 'run').length}</b><span>w toku</span></div>
     <div><b>${S.jobs.filter(j => j.status === 'new').length}</b><span>kolejka</span></div><div><b>${sts.filter(isOnline).length}/${sts.length}</b><span>komputery</span></div></div><div class="mb-grid">`;
   sts.forEach(st => {
     const on = isOnline(st), run = runningAt(st.id), q = jobsAt(st.id, 'new').length, d = steps.filter(x => x.st === st.id).length, op = run && userById(run.operator);
@@ -899,7 +947,7 @@ function boardHtml() {
     <div class="sum"><b>${sentToday.length}</b><span>nowych dziś</span></div>
     <div class="sum"><b>${durs.length ? durTxt(durs.reduce((a, b) => a + b, 0) / durs.length) : '—'}</b><span>śr. czas pracy</span></div>
     <div class="sum"><b>${onl}/${sts.length}</b><span>komputery włączone</span></div>
-  </div><div class="board">`;
+  </div>${plansHtml()}<div class="board">`;
   sts.forEach(st => {
     const run = runningAt(st.id), queue = jobsAt(st.id, 'new');
     const doneHere = steps.filter(s => s.st === st.id).length;
