@@ -10,6 +10,8 @@
 #  - PLAY innego zlecenia niż pierwsze w kolejce → alarm u kierownika i administratora
 #  - po STOP pliki zlecenia same przechodzą do folderu „Gotowe” (config `done`)
 #  - DEFCON 1 (kierownik zdjął blokadę): operator sam ustala kolejność w okienku
+#  - plik wewnętrzny panelówki: operator sam zrobił plik w programie maszyny i od razu go wykonuje — wolno,
+#    zlecenie dostaje znacznik „plik wewnętrzny panelówki” (bez alarmu o kolejności)
 #  - stanowisko „Kierownik”: tylko „komputer włączony” + dymki o starcie i końcu prac
 #  Konfiguracja: config.json obok skryptu (robi ją Instaluj.cmd)
 # =====================================================================
@@ -18,7 +20,7 @@ param([string]$Config = (Join-Path $PSScriptRoot 'config.json'))
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$VER = '1.6'
+$VER = '1.7'
 
 # tylko jeden agent naraz
 $script:mtx = New-Object Threading.Mutex($false, 'Local\KunaAgent')
@@ -357,6 +359,13 @@ function ScanFolder {
     foreach ($x in $groups[$gk]) {
       $mt = $x.f.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV)
       $dup = @($jobs | Where-Object { $_.station -eq $to -and @($_.files | Where-Object { $_.name -eq $x.f.Name -and $_.mtime -eq $mt }).Count }).Count
+      # plik wewnętrzny panelówki (zrobił go operator na maszynie) jest już zleceniem — także gdy potem zapisał go jeszcze raz
+      $own = @($jobs | Where-Object { $_.internal -and @($_.files | Where-Object { $_.name -eq $x.f.Name -and (-not $_.folder -or $_.folder -eq $x.f.Directory.Name) }).Count }) | Select-Object -First 1
+      if ($own -and -not $dup) {
+        $fl = @(@($own.files) | ForEach-Object { if ($_.name -eq $x.f.Name) { [ordered]@{ name = $x.f.Name; folder = $x.f.Directory.Name; path = (RelOf $x.f.FullName $x.tg.watch); txt = $x.txt; dat = $x.dat; mtime = $mt } } else { $_ } })
+        try { SetDoc "${PFX}jobs" $own.id ([ordered]@{ files = $fl }) -Merge } catch { Log "plik wewnętrzny: $($_.Exception.Message)" }
+        $dup = 1
+      }
       if ($dup) { MarkSeen $x.f; $script:pending.Remove((FileKey $x.f)) } else { [void]$g.Add($x) }
     }
     if (-not $g.Count) { continue }
@@ -541,6 +550,65 @@ function WhichJob($q) {
     }
   } catch {}
   return $null
+}
+# ------------------------------------------------------------ plik wewnętrzny panelówki
+# Operator może sam zrobić plik w programie maszyny (zapisuje go w tym samym folderze sieciowym co rysownik) i od razu go wykonać.
+# Rozpoznanie: zapis w programie dodaje plik do „Ostatnich” Windows (Recent) — skrót powstaje razem z plikiem.
+# Plik rysownika otwierany na maszynie ma skrót dużo późniejszy niż swoje utworzenie, a jego zlecenie jest w KUNA wcześniej.
+# Takie zlecenie dostaje znacznik internal (plik wewnętrzny panelówki): stoi na początku kolejki, PLAY bez alarmu.
+$script:wsh = $null; $script:ownSeen = New-Object 'System.Collections.Generic.HashSet[string]'
+function LnkTarget([string]$p) { try { if (-not $script:wsh) { $script:wsh = New-Object -ComObject WScript.Shell }; [string]$script:wsh.CreateShortcut($p).TargetPath } catch { '' } }
+function JobFileRec($fi) {
+  $txt = ''; $dat = ''
+  if ($fi.Extension -ieq '.txt' -and $fi.Length -lt 1MB) { $txt = ReadText $fi.FullName; $dat = ReadText ($fi.FullName + '_dat') }
+  if ($txt -notmatch 'PR_TAGLI') { $txt = ''; $dat = '' }
+  [ordered]@{ name = $fi.Name; folder = $fi.Directory.Name; path = $fi.FullName; txt = $txt; dat = $dat; mtime = $fi.LastWriteTimeUtc.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", $INV) }
+}
+function FrontOrder { $q = @(QueueJobs); if ($q.Count) { (OrderOf $q[0]) - 1000 } else { [double](EpochMs) } }
+function NewInternalJob($rec, [string]$status, [string]$how) {
+  $p = ParsePattern ([string]$rec.txt)
+  $title = if ($p.nord) { ($p.nord -split '\\')[0] } elseif ($p.name) { $p.name } else { [IO.Path]::GetFileNameWithoutExtension([string]$rec.name) }
+  $doc = [ordered]@{ station = $STATION; route = @($STATION); status = $status; active = $true; order = (FrontOrder); createdAt = (NowIso)
+    by = "agent:$env:COMPUTERNAME"; steps = @(); ann = $STATION; title = $title; nord = $p.nord; mater = $p.mater; comm = $p.comm
+    exec = (ExecOf $p.mater ([string]$rec.folder)); note = ''; files = @($rec); sheets = [long]$p.n; parts = [long]($p.parts * $p.n); thick = [double]$p.thick; due = (DueOf ([string]$rec.dat))
+    internal = $true; internalBy = $script:operator; internalAt = (NowIso); internalHow = $how }
+  if ($status -eq 'run') { $doc.startedAt = (NowIso); $doc.operator = $script:operator }
+  $id = NewId; SetDoc "${PFX}jobs" $id $doc
+  Log "plik wewnętrzny panelówki: $title ($how)"
+  return $id
+}
+# co kilka sekund: nowe skróty w „Ostatnich” do plików zleceń, zrobione w chwili utworzenia pliku
+function OwnScan {
+  if ($isCad -or (Kind) -ne 'panel' -or -not $script:online) { return }
+  $rec = [Environment]::GetFolderPath('Recent'); $now = Get-Date
+  foreach ($l in @(Get-ChildItem -LiteralPath $rec -Filter '*.lnk' -ErrorAction SilentlyContinue | Where-Object { ($now - $_.CreationTime).TotalSeconds -lt 180 })) {
+    $nm = [IO.Path]::GetFileNameWithoutExtension($l.Name)
+    if (-not ($EXTS -contains [IO.Path]::GetExtension($nm).ToLower())) { continue }
+    $ck = $l.FullName + '|' + $l.CreationTimeUtc.Ticks; if ($script:ownSeen.Contains($ck)) { continue }
+    $t = LnkTarget $l.FullName
+    if (-not $t -or -not (Test-Path -LiteralPath $t)) { continue }                   # plik jeszcze się zapisuje — spróbujemy za chwilę
+    $fi = Get-Item -LiteralPath $t
+    if (((Get-Date) - $fi.LastWriteTime).TotalSeconds -lt 3) { continue }
+    [void]$script:ownSeen.Add($ck)
+    if ([Math]::Abs(($fi.CreationTime - $l.CreationTime).TotalSeconds) -gt 120) { continue }   # stary plik (np. od rysownika) tylko otwarty na maszynie
+    $all = @(ActiveJobs -All)
+    $known = @($all | Where-Object { @($_.files | Where-Object { $_.name -eq $fi.Name -and (-not $_.folder -or $_.folder -eq $fi.Directory.Name) }).Count }) | Select-Object -First 1
+    if ($known) {
+      # zlecenie już jest (agent rysownika był szybszy) — jeśli powstało po zapisie pliku na maszynie, to też plik wewnętrzny
+      $ca = try { [DateTime]::Parse([string]$known.createdAt, $INV, [Globalization.DateTimeStyles]::AdjustToUniversal) } catch { [DateTime]::MinValue }
+      if (-not $known.internal -and $ca -ge $l.CreationTime.ToUniversalTime().AddSeconds(-5)) {
+        try { SetDoc "${PFX}jobs" $known.id ([ordered]@{ internal = $true; internalBy = $script:operator; internalAt = (NowIso); internalHow = 'zapis w programie maszyny'; order = (FrontOrder) }) -Merge; Log "plik wewnętrzny panelówki (oznaczone zlecenie): $($known.title)" } catch { Log "plik wewnętrzny: $($_.Exception.Message)" }
+      }
+      continue
+    }
+    try { [void](NewInternalJob (JobFileRec $fi) 'new' 'zapis w programie maszyny'); $script:jobs = @(ActiveJobs); $tray.ShowBalloonTip(5000, 'KUNA', "Plik wewnętrzny panelówki: $($fi.Name) — dodany na początek kolejki.", 'Info') } catch { Log "plik wewnętrzny: $($_.Exception.Message)" }
+  }
+}
+# PLAY pliku spoza kolejki (tytuł okna pokazuje plik, którego KUNA nie zna) → pytanie, czy to plik wewnętrzny panelówki
+function TitleFile {
+  $title = [string]$script:playTitle; if (-not $title) { return '' }
+  foreach ($e in $EXTS) { $m = [regex]::Match($title, '([^\\/:*?"<>|\[\]]+' + [regex]::Escape($e) + ')(?![a-z0-9_])', 'IgnoreCase'); if ($m.Success) { $v = $m.Groups[1].Value; if ($v -match '^.* - (.+)$') { $v = $Matches[1] }; return $v.Trim() } }      # „Format 4 - nazwa-pliku.txt” → nazwa-pliku.txt
+  return ''
 }
 function Alarm($exp, $got, [string]$how, [string]$file) {
   Log "ALARM: $($got.title) zamiast $($exp.title) ($how)"
@@ -889,8 +957,17 @@ function DoPlay([switch]$Auto) {
     if (-not (RunJob) -and $q.Count) {
       $pick = $q[0]; $m = $null
       if ($Auto) { $m = WhichJob $q; if ($m) { $pick = $m.job } }
+      $tf = if ($Auto -and -not $m -and (Kind) -eq 'panel') { TitleFile } else { '' }
+      if ($tf -and -not @($q | Where-Object { @(JobFileNames $_) -contains $tf }).Count) {
+        $ans = [Windows.Forms.MessageBox]::Show($form, ("Ruszył plik {0}, którego nie ma w kolejce KUNA.`n`nCzy to plik wewnętrzny panelówki (zrobiony przez operatora na maszynie)?`n`nTak — zlecenie dostanie znacznik: plik wewnętrzny panelówki.`nNie — KUNA przyjmie, że to pierwsze zlecenie z kolejki." -f $tf), 'KUNA — plik spoza kolejki', 'YesNo', 'Question')
+        if ($ans -eq 'Yes') {
+          [void](NewInternalJob ([ordered]@{ name = $tf; folder = ''; path = ''; txt = ''; dat = ''; mtime = '' }) 'run' 'potwierdzone przez operatora przy PLAY')
+          $script:lastMark = Get-Date; $script:jobs = @(ActiveJobs); GateSafe
+          $script:busy = $false; try { Refresh-UI } catch {}; return
+        }
+      }
       StartJob $pick
-      if ($pick.id -ne $q[0].id -and -not $script:defcon) { Alarm $q[0] $pick $m.how $m.file }
+      if ($pick.id -ne $q[0].id -and -not $script:defcon -and -not $pick.internal) { Alarm $q[0] $pick $m.how $m.file }
       $script:jobs = @(ActiveJobs); GateSafe
       if ($Auto -and $ops.Count -and -not $script:operator) { $form.Show(); $tray.ShowBalloonTip(6000, 'KUNA — kto pracuje?', "Ruszyło: $($pick.title). Wybierz w okienku KUNA, kto pracuje.", 'Info') }
     }
@@ -1135,6 +1212,7 @@ function Tick {
   if ($script:tick % 5 -eq 0 -and $TARGETS.Count) { try { ScanFolder } catch { Log "folder: $($_.Exception.Message)" } }
   if ($script:tick % 3 -eq 0 -and -not $isCad) { try { DoneMoves } catch { Log "Gotowe: $($_.Exception.Message)" } }
   if ($script:tick % 4 -eq 0) { Poll }
+  if ($script:tick % 4 -eq 2 -and -not $isCad) { try { OwnScan } catch { Log ("plik wewnętrzny: {0} @{1}" -f $_.Exception.Message, $_.InvocationInfo.ScriptLineNumber) } }
 }
 
 # ------------------------------------------------------------ start

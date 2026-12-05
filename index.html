@@ -131,6 +131,7 @@
   .chip.blue { background: #bee3f8; color: #2a4365; }
   .chip.red { background: #fed7d7; color: #822727; }
   .chip.orange { background: #feebc8; color: #7b341e; }
+  .chip.int { background: #e9d8fd; color: #553c9a; }      /* plik wewnętrzny panelówki (zrobił go operator na maszynie) */
 
   /* ---------- logowanie ---------- */
   #screen-login { position: fixed; inset: 0; background: var(--dark); display: flex; align-items: center; justify-content: center; z-index: 50; }
@@ -951,7 +952,7 @@ function jobCard(j, o = {}) {
   const right = o.done ? `<span class="tiny muted">${fmtTime(j.doneAt)}</span>` : o.sent ? `<span class="tiny muted">${fmtTime(j.createdAt)}</span>` : '';
   const where = o.sent ? `<span>${j.active ? esc((stationById(j.station) || {}).name || '') : '✓ gotowe'}</span>` : '';
   return `<div class="jcard ${cls} ${o.mini ? 'mini' : ''} ${x ? 'has-x' : ''}" ${drag} data-job="${esc(j.id)}" onclick="jobDialog('${esc(j.id)}')">${x}
-    <div class="t">${o.n ? `<span class="n">${o.n}</span>` : ''}<span class="nm">${esc(j.title)}</span>${right}</div>
+    <div class="t">${o.n ? `<span class="n">${o.n}</span>` : ''}<span class="nm">${esc(j.title)}</span>${j.internal ? '<span class="chip int" title="Plik wewnętrzny panelówki — zrobił go operator na maszynie (dozwolone)">🔧 wewn.</span>' : ''}${right}</div>
     <div class="s">${j.exec ? `<span class="ex">${ex ? avatarHtml(ex, 'sm') + ' ' : ''}${esc(j.exec)}</span>` : ''}${j.comm ? `<span>${esc(j.comm)}</span>` : ''}${fn ? `<span class="fn" title="${esc(filesTxt(j, 99))}">📄 ${esc(fn)}</span>` : ''}</div>
     <div class="s">${j.sheets ? `<span>${j.sheets} ark.</span>` : ''}${j.parts ? `<span>${j.parts} elem.</span>` : ''}${j.thick ? `<span>${j.thick} mm</span>` : ''}${dueHtml(j.due)}${more}${where}${j.note ? `<span title="${esc(j.note)}">📝</span>` : ''}</div></div>`;
 }
@@ -1359,9 +1360,11 @@ function jobDialog(id) {
       <div><span>Płyty</span><b>${j.sheets || '—'}</b></div>
       <div><span>Elementy</span><b>${j.parts || '—'}</b></div>
       <div><span>Przyszło</span><b>${ago(j.createdAt)}</b></div>
-      <div><span>Skąd</span><b>${esc(by ? userName(by) : String(j.by || '').replace(/^agent:/, 'folder · '))}</b></div>
+      <div><span>Skąd</span><b>${j.internal ? `🔧 plik wewnętrzny panelówki${j.internalBy ? ' · ' + esc(userName(userById(j.internalBy))) : ''}` : esc(by ? userName(by) : String(j.by || '').replace(/^agent:/, 'folder · '))}</b></div>
     </div>
     ${twins.length ? `<div class="chip blue" style="margin-bottom:8px">To samo zlecenie także na: ${twins.map(t => esc((stationById(t.station) || {}).name || t.station) + (t.status === 'run' ? ' (w toku)' : t.active ? ' (w kolejce)' : ' (gotowe)')).join(', ')}</div>` : ''}
+    ${j.internal ? `<div class="chip int" style="margin-bottom:8px;white-space:normal">🔧 Plik wewnętrzny panelówki — zrobił go operator na maszynie i od razu wykonał (dozwolone; nie od rysownika)${j.internalHow ? ' · ' + esc(j.internalHow) : ''}</div>` : ''}
+    ${boss && j.active ? `<label style="display:flex;gap:8px;align-items:center;margin:4px 0 6px;font-size:.85rem;cursor:pointer"><input type="checkbox" id="jd-int" ${j.internal ? 'checked' : ''}> plik wewnętrzny panelówki (zrobiony przez operatora, nie od rysownika)</label>` : ''}
     <h4 class="sec">Uwagi</h4>${boss ? `<textarea class="inp" id="jd-note" rows="2" style="width:100%" placeholder="np. pilne, po pocięciu zawołać Jarka">${esc(j.note || '')}</textarea>` : `<div>${esc(j.note || '—')}</div>`}
     ${steps || runRow ? `<h4 class="sec">Przebieg</h4><table class="t"><thead><tr><th>Maszyna</th><th>Kto</th><th>Start</th><th>Stop</th><th>Czas</th></tr></thead><tbody>${steps}${runRow}</tbody></table>` : ''}
     ${pats ? `<h4 class="sec">Rozkrój (${files.length - plain.length} ${files.length - plain.length === 1 ? 'plik' : 'plików'})</h4><div class="pats">${pats}</div>` : ''}
@@ -1388,7 +1391,8 @@ function jobDialog(id) {
         const order = stationsSorted().map(s => s.id), cur = order.indexOf(j.station);
         const r = newRoute.filter(x => x === j.station || order.indexOf(x) > cur);
         if (!r.includes(j.station)) r.unshift(j.station);
-        await upd(j.id, { note: ($('jd-note') || {}).value || '' }); toast('Zapisano', 'success');
+        const ii = $('jd-int'), intNow = ii ? ii.checked : !!j.internal;
+        await upd(j.id, { note: ($('jd-note') || {}).value || '', ...(intNow !== !!j.internal ? { internal: intNow, internalHow: intNow ? 'zaznaczone przez kierownika' : '', internalBy: intNow ? (j.operator || '') : '', internalAt: nowIso() } : {}) }); toast('Zapisano', 'success');
       }
       if (a === 'play') await startJob(j, isBoss() && roleOf(S.me) !== st.kind ? (await pickOperator(st)) : S.me.id);
       if (a === 'stop') await stopJob(j);

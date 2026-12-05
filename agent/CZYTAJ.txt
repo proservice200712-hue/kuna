@@ -31,6 +31,14 @@ KUNA — agent na komputer przy maszynie
      inne zlecenie niż pierwsze w kolejce, KUNA daje alarm u kierownika i administratora
      (rozpoznaje plik po tytule okna programu albo po ostatnio otwartym pliku).
      Przy DEFCON 1 alarmu nie ma — operator sam ustala kolejność.
+   - plik wewnętrzny panelówki (od wersji 1.7): operator może sam zrobić plik w programie maszyny
+     i od razu go wykonać — to dozwolone. Zapisuje go w tym samym folderze sieciowym co rysownik.
+     Agent panelówki rozpoznaje taki plik po tym, że powstał na tej maszynie (zapis w programie,
+     skrót w „Ostatnich” Windows), stawia go na początku kolejki ze znacznikiem
+     „plik wewnętrzny panelówki” i nie daje alarmu. Agent rysownika nie robi z niego drugiego zlecenia.
+     Gdy przy PLAY ruszy plik, którego KUNA nie zna, agent pyta operatora, czy to jego plik wewnętrzny.
+     Kierownik może poprawić znacznik w szczegółach zlecenia na stronie KUNA.
+     WAŻNE: wersję 1.7 trzeba zainstalować na panelówce i u rysownika.
 4. Gotowe. Agent startuje sam po włączeniu komputera.
    - małe okienko w prawym dolnym rogu: kto pracuje, następne zlecenie, czas pracy,
    - DEFCON 1 (kierownik zdjął blokadę): w okienku lista kolejki i strzałki ▲▼ — operator sam ustala kolejność,
